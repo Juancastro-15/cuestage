@@ -11,6 +11,59 @@ function hashToken(rawToken: string) {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+async function sendResetEmail({
+  to,
+  resetUrl,
+}: {
+  to: string;
+  resetUrl: string;
+}) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM || 'CueStage <onboarding@resend.dev>';
+
+  if (!apiKey) {
+    console.warn('[CueStage] RESEND_API_KEY no configurada. Enlace:', resetUrl);
+    return;
+  }
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: 'Restablece tu contraseña en CueStage',
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #0f172a;">
+          <h2 style="margin-bottom: 12px;">Recuperar contraseña · CueStage</h2>
+          <p style="line-height: 1.5; color: #334155;">
+            Recibimos una solicitud para restablecer la contraseña de tu cuenta en CueStage.
+          </p>
+          <p style="margin: 24px 0;">
+            <a
+              href="${resetUrl}"
+              style="background-color: #4f46e5; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;"
+            >
+              Crear nueva contraseña
+            </a>
+          </p>
+          <p style="font-size: 13px; line-height: 1.5; color: #64748b;">
+            Este enlace vence en 30 minutos y solo se puede usar una vez. Si tú no solicitaste este cambio, puedes ignorar este correo.
+          </p>
+        </div>
+      `,
+    }),
+  });
+
+  if (!res.ok) {
+    const details = await res.text();
+    throw new Error(`Error enviando correo con Resend: ${details}`);
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -51,12 +104,16 @@ export async function POST(req: Request) {
       VALUES (${user.id}, ${tokenHash}, ${expiresAt.toISOString()})
     `;
 
-    const baseUrl =
-  process.env.APP_URL ||
-  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(req.url).origin);
-const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+    const rawBaseUrl =
+      process.env.APP_URL ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(req.url).origin);
+    const baseUrl = rawBaseUrl.replace(/\/+$/, '');
+    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
 
-    console.log('[CueStage] Reset password link:', resetUrl);
+    await sendResetEmail({
+      to: String(user.email),
+      resetUrl,
+    });
 
     return NextResponse.json({ message: genericMessage }, { status: 200 });
   } catch (err) {
