@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import { RegisterServiceWorker } from '@/components/RegisterServiceWorker';
 
 export const metadata: Metadata = {
   title: 'CueStage — Dirección Musical, Setlists y ChordPro',
@@ -22,7 +23,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es">
-      <body>{children}</body>
+      <body>
+        <RegisterServiceWorker />
+        {children}
+      </body>
     </html>
   );
 }
