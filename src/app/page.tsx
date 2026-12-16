@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
 import { transposeChordPro } from '@/lib/transpose';
+import Link from 'next/link';
 
 const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
@@ -659,6 +660,22 @@ export default function CueStageHomePage() {
                 style={inputLightStyle}
               />
             </div>
+
+            {!isRegister && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-4px' }}>
+                <Link
+                  href="/forgot-password"
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    color: '#4f46e5',
+                    textDecoration: 'none',
+                  }}
+                >
+                  ¿Olvidaste tu contraseña?
+                </Link>
+              </div>
+            )}
 
             {loginError && (
               <div
