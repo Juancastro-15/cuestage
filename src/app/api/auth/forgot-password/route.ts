@@ -52,8 +52,9 @@ export async function POST(req: Request) {
     `;
 
     const baseUrl =
-      process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin;
-    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+  process.env.APP_URL ||
+  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(req.url).origin);
+const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
 
     console.log('[CueStage] Reset password link:', resetUrl);
 
