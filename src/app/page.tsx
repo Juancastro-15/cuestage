@@ -1,0 +1,1616 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { transposeChordPro } from '@/lib/transpose';
+
+const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+type UserRole = 'director' | 'musico';
+type AuthMode = 'login' | 'register';
+
+interface SessionUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+}
+
+interface GroupSummary {
+  id: string;
+  name: string;
+  invite_code: string;
+  created_by: string;
+  my_role: UserRole;
+  member_count: number;
+}
+
+interface GroupMemberItem {
+  user_id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  joined_at: string;
+}
+
+interface SetlistSummary {
+  id: string;
+  name: string;
+  event_date: string | null;
+  notes: string | null;
+  song_count: number;
+  group_id?: string | null;
+}
+
+interface SetlistItemView {
+  item_id: string;
+  position: number;
+  song_id: string;
+  title: string;
+  artist: string | null;
+  original_key: string;
+  effective_key: string;
+  effective_bpm: number | null;
+  time_signature: string;
+  director_cues: string | null;
+  general_notes: string | null;
+  content_chordpro: string;
+}
+
+interface SongRecord {
+  id: string;
+  title: string;
+  artist: string | null;
+  original_key: string;
+  bpm: number | null;
+  time_signature: string;
+  content_chordpro: string;
+  general_notes: string | null;
+}
+
+const inputLightStyle: React.CSSProperties = {
+  width: '100%',
+  minWidth: 0,
+  padding: '10px 12px',
+  borderRadius: '10px',
+  backgroundColor: '#f8fafc',
+  color: '#0f172a',
+  border: '1px solid #cbd5e1',
+  fontSize: '14px',
+};
+
+const cardLightStyle: React.CSSProperties = {
+  backgroundColor: '#ffffff',
+  border: '1px solid #e2e8f0',
+  borderRadius: '16px',
+  boxShadow: '0 4px 20px rgba(15, 23, 42, 0.04)',
+};
+
+export default function CueStageHomePage() {
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [registerName, setRegisterName] = useState<string>('');
+  const [loginEmail, setLoginEmail] = useState<string>('');
+  const [loginPassword, setLoginPassword] = useState<string>('');
+  const [loginError, setLoginError] = useState<string>('');
+  const [loggingIn, setLoggingIn] = useState<boolean>(false);
+
+  // Grupos y miembros
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+  const [showGroupsPanel, setShowGroupsPanel] = useState<boolean>(false);
+  const [members, setMembers] = useState<GroupMemberItem[]>([]);
+  const [newGroupName, setNewGroupName] = useState<string>('');
+  const [joinCodeInput, setJoinCodeInput] = useState<string>('');
+  const [groupFeedback, setGroupFeedback] = useState<string>('');
+
+  // Setlists y repertorio
+  const [setlists, setSetlists] = useState<SetlistSummary[]>([]);
+  const [selectedSetlistId, setSelectedSetlistId] = useState<string>('');
+  const [items, setItems] = useState<SetlistItemView[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState<number>(0);
+  const [songs, setSongs] = useState<SongRecord[]>([]);
+
+  const [stageMode, setStageMode] = useState<boolean>(false);
+  const [fontSize, setFontSize] = useState<number>(26);
+  const [liveKeyOverride, setLiveKeyOverride] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+
+  // Formulario nuevo setlist
+  const [newSetlistName, setNewSetlistName] = useState('');
+  const [newSetlistDate, setNewSetlistDate] = useState('');
+
+  // Formulario agregar canción al setlist
+  const [songToAddId, setSongToAddId] = useState('');
+  const [targetKeyInput, setTargetKeyInput] = useState('');
+  const [bpmOverrideInput, setBpmOverrideInput] = useState('');
+  const [cuesInput, setCuesInput] = useState('');
+
+  // Formulario nueva canción ChordPro
+  const [newTitle, setNewTitle] = useState('');
+  const [newArtist, setNewArtist] = useState('');
+  const [newOriginalKey, setNewOriginalKey] = useState('G');
+  const [newBpm, setNewBpm] = useState('72');
+  const [newChordPro, setNewChordPro] = useState(
+    '[G]Aquí estamos [Em7]hoy\n[C]Rindiendo todo [D]el ser'
+  );
+  const [showNewSongForm, setShowNewSongForm] = useState(false);
+
+  const activeGroup = useMemo(
+    () => groups.find((g) => g.id === selectedGroupId) ?? null,
+    [groups, selectedGroupId]
+  );
+
+  const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
+  const isDirector = effectiveRole === 'director';
+
+  async function loadGroupMembers(groupId: string) {
+    if (!groupId) {
+      setMembers([]);
+      return;
+    }
+    const res = await fetch(`/api/groups/${groupId}/members`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      setMembers(data.members ?? []);
+    }
+  }
+
+  async function loadGroupContent(groupId: string, preferredSetlistId?: string) {
+    if (!groupId) {
+      setSetlists([]);
+      setSelectedSetlistId('');
+      setItems([]);
+      setSongs([]);
+      return;
+    }
+
+    const [setlistsRes, songsRes] = await Promise.all([
+      fetch(`/api/setlists?groupId=${encodeURIComponent(groupId)}`, { cache: 'no-store' }),
+      fetch(`/api/songs?groupId=${encodeURIComponent(groupId)}`, { cache: 'no-store' }),
+    ]);
+
+    if (songsRes.ok) {
+      const sData = await songsRes.json();
+      const loadedSongs: SongRecord[] = sData.songs ?? [];
+      setSongs(loadedSongs);
+      setSongToAddId(loadedSongs[0]?.id ?? '');
+    }
+
+    if (setlistsRes.ok) {
+      const slData = await setlistsRes.json();
+      const list: SetlistSummary[] = slData.setlists ?? [];
+      setSetlists(list);
+
+      const targetId =
+        preferredSetlistId && list.some((s) => s.id === preferredSetlistId)
+          ? preferredSetlistId
+          : list[0]?.id || '';
+
+      if (targetId) {
+        await loadSetlistDetail(targetId);
+      } else {
+        setSelectedSetlistId('');
+        setItems([]);
+      }
+    }
+  }
+
+  async function loadGroupsAndInit(preferredGroupId?: string, preferredSetlistId?: string) {
+    const res = await fetch('/api/groups', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const list: GroupSummary[] = data.groups ?? [];
+    setGroups(list);
+
+    const nextGroupId =
+      preferredGroupId && list.some((g) => g.id === preferredGroupId)
+        ? preferredGroupId
+        : selectedGroupId && list.some((g) => g.id === selectedGroupId)
+          ? selectedGroupId
+          : list[0]?.id || '';
+
+    setSelectedGroupId(nextGroupId);
+    if (nextGroupId) {
+      await Promise.all([
+        loadGroupContent(nextGroupId, preferredSetlistId),
+        loadGroupMembers(nextGroupId),
+      ]);
+    } else {
+      setSetlists([]);
+      setSelectedSetlistId('');
+      setItems([]);
+      setSongs([]);
+      setMembers([]);
+    }
+  }
+
+  async function handleSelectGroup(groupId: string) {
+    setSelectedGroupId(groupId);
+    setSelectedIndex(0);
+    setLiveKeyOverride(null);
+    setGroupFeedback('');
+    await Promise.all([loadGroupContent(groupId), loadGroupMembers(groupId)]);
+  }
+
+  async function loadSetlistDetail(id: string) {
+    setSelectedSetlistId(id);
+    setLiveKeyOverride(null);
+    const res = await fetch(`/api/setlists/${id}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      setItems(data.items ?? []);
+      setSelectedIndex(0);
+    }
+  }
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.user) {
+            setUser(data.user);
+            await loadGroupsAndInit();
+          }
+        }
+      } finally {
+        setAuthLoading(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginError('');
+    setLoggingIn(true);
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: loginEmail.trim(),
+          password: loginPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(data.error || 'No se pudo iniciar sesión');
+        return;
+      }
+      setUser(data.user);
+      setLoginPassword('');
+      setStatusMessage(`Bienvenido, ${data.user.name}`);
+      await loadGroupsAndInit();
+    } catch {
+      setLoginError('Error de conexión al iniciar sesión');
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleRegister(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginError('');
+    setLoggingIn(true);
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: registerName.trim(),
+          email: loginEmail.trim(),
+          password: loginPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(data.error || 'No se pudo crear la cuenta');
+        return;
+      }
+      setUser(data.user);
+      setRegisterName('');
+      setLoginPassword('');
+      setStatusMessage(`Cuenta creada. ¡Bienvenido, ${data.user.name}!`);
+      await loadGroupsAndInit(data.defaultGroup?.id);
+    } catch {
+      setLoginError('Error de conexión al registrarse');
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    setStageMode(false);
+    setGroups([]);
+    setSelectedGroupId('');
+    setMembers([]);
+    setItems([]);
+    setSetlists([]);
+    setSelectedSetlistId('');
+    setStatusMessage('');
+  }
+
+  async function handleCreateGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    setGroupFeedback('');
+
+    const res = await fetch('/api/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: newGroupName.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo crear el grupo');
+      return;
+    }
+
+    setNewGroupName('');
+    setGroupFeedback(`Grupo "${data.group.name}" creado como Director`);
+    await loadGroupsAndInit(data.group.id);
+  }
+
+  async function handleJoinGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!joinCodeInput.trim()) return;
+    setGroupFeedback('');
+
+    const res = await fetch('/api/groups/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ invite_code: joinCodeInput.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo unir al grupo');
+      return;
+    }
+
+    setJoinCodeInput('');
+    setGroupFeedback(`Te uniste a "${data.group.name}" como Músico`);
+    await loadGroupsAndInit(data.group.id);
+  }
+
+  async function handleChangeMemberRole(memberUserId: string, nextRole: UserRole) {
+    if (!selectedGroupId) return;
+    setGroupFeedback('');
+
+    const res = await fetch(`/api/groups/${selectedGroupId}/members`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ member_user_id: memberUserId, role: nextRole }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo actualizar el rol');
+      return;
+    }
+
+    setGroupFeedback('Rol actualizado en el grupo');
+    await Promise.all([loadGroupMembers(selectedGroupId), loadGroupsAndInit(selectedGroupId)]);
+  }
+
+  const activeItem = items[selectedIndex] ?? null;
+
+  const displayedChordPro = useMemo(() => {
+    if (!activeItem) return '';
+    if (!liveKeyOverride || liveKeyOverride === activeItem.effective_key) {
+      return activeItem.content_chordpro;
+    }
+    return transposeChordPro(
+      activeItem.content_chordpro,
+      activeItem.effective_key,
+      liveKeyOverride
+    );
+  }, [activeItem, liveKeyOverride]);
+
+  const displayedKey = activeItem ? liveKeyOverride || activeItem.effective_key : 'C';
+
+  async function handleCreateSetlist(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newSetlistName.trim() || !isDirector || !selectedGroupId) return;
+
+    const res = await fetch('/api/setlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: newSetlistName.trim(),
+        event_date: newSetlistDate || null,
+        group_id: selectedGroupId,
+      }),
+    });
+
+    if (res.ok) {
+      const created = await res.json();
+      setNewSetlistName('');
+      setNewSetlistDate('');
+      setStatusMessage('Setlist creado');
+      await loadGroupContent(selectedGroupId, created.setlist.id);
+    }
+  }
+
+  async function handleAddSongToSetlist(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedSetlistId || !songToAddId || !isDirector) return;
+
+    const res = await fetch(`/api/setlists/${selectedSetlistId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        song_id: songToAddId,
+        target_key: targetKeyInput.trim() || null,
+        bpm_override: bpmOverrideInput ? Number(bpmOverrideInput) : null,
+        director_cues: cuesInput.trim() || null,
+      }),
+    });
+
+    if (res.ok) {
+      setTargetKeyInput('');
+      setBpmOverrideInput('');
+      setCuesInput('');
+      setStatusMessage('Canción agregada al setlist');
+      await Promise.all([
+        loadSetlistDetail(selectedSetlistId),
+        loadGroupContent(selectedGroupId, selectedSetlistId),
+      ]);
+    }
+  }
+
+  async function handleCreateSong(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTitle.trim() || !newChordPro.trim() || !isDirector || !selectedGroupId) return;
+
+    const res = await fetch('/api/songs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: newTitle.trim(),
+        artist: newArtist.trim() || null,
+        original_key: newOriginalKey,
+        bpm: newBpm ? Number(newBpm) : null,
+        content_chordpro: newChordPro,
+        group_id: selectedGroupId,
+      }),
+    });
+
+    if (res.ok) {
+      const created = await res.json();
+      setNewTitle('');
+      setNewArtist('');
+      setShowNewSongForm(false);
+      setStatusMessage(`Canción "${created.song.title}" guardada`);
+      await loadGroupContent(selectedGroupId, selectedSetlistId);
+      setSongToAddId(created.song.id);
+    }
+  }
+
+  if (authLoading) {
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          backgroundColor: '#f8fafc',
+          color: '#475569',
+        }}
+      >
+        Cargando CueStage...
+      </main>
+    );
+  }
+
+  // Pantalla de Login / Registro (tema claro)
+  if (!user) {
+    const isRegister = authMode === 'register';
+
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          padding: '24px',
+          background:
+            'radial-gradient(circle at top, rgba(79, 70, 229, 0.08), transparent 60%), #f1f5f9',
+          color: '#0f172a',
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '420px',
+            ...cardLightStyle,
+            padding: '28px',
+            boxShadow: '0 20px 45px rgba(15, 23, 42, 0.08)',
+          }}
+        >
+          <div
+            style={{
+              display: 'inline-block',
+              fontSize: '11px',
+              fontWeight: 800,
+              letterSpacing: '0.1em',
+              color: '#4338ca',
+              backgroundColor: '#eef2ff',
+              border: '1px solid #c7d2fe',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              marginBottom: '12px',
+            }}
+          >
+            CUESTAGE · LIVE & REHEARSAL
+          </div>
+
+          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800, color: '#0f172a' }}>
+            {isRegister ? 'Crear cuenta' : 'Iniciar sesión'}
+          </h1>
+          <p style={{ margin: '0 0 18px', color: '#64748b', fontSize: '14px' }}>
+            {isRegister
+              ? 'Al registrarte obtendrás tu propio grupo como Director y podrás unirte a otros grupos.'
+              : 'Entra con tu correo y contraseña para gestionar o leer setlists.'}
+          </p>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '6px',
+              backgroundColor: '#f1f5f9',
+              padding: '4px',
+              borderRadius: '10px',
+              border: '1px solid #e2e8f0',
+              marginBottom: '18px',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setLoginError('');
+              }}
+              style={{
+                padding: '8px',
+                borderRadius: '7px',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer',
+                backgroundColor: !isRegister ? '#ffffff' : 'transparent',
+                color: !isRegister ? '#0f172a' : '#64748b',
+                boxShadow: !isRegister ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+              }}
+            >
+              Iniciar sesión
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setLoginError('');
+              }}
+              style={{
+                padding: '8px',
+                borderRadius: '7px',
+                border: 'none',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer',
+                backgroundColor: isRegister ? '#ffffff' : 'transparent',
+                color: isRegister ? '#0f172a' : '#64748b',
+                boxShadow: isRegister ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+              }}
+            >
+              Crear cuenta
+            </button>
+          </div>
+
+          <form
+            onSubmit={isRegister ? handleRegister : handleLogin}
+            style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+          >
+            {isRegister && (
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                  Nombre completo
+                </label>
+                <input
+                  type="text"
+                  value={registerName}
+                  onChange={(e) => setRegisterName(e.target.value)}
+                  placeholder="Ej. Juan Castro"
+                  required
+                  style={inputLightStyle}
+                />
+              </div>
+            )}
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                Correo electrónico
+              </label>
+              <input
+                type="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="correo@ejemplo.com"
+                required
+                style={inputLightStyle}
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                Contraseña
+              </label>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder={isRegister ? 'Mínimo 6 caracteres' : '••••••••••••'}
+                required
+                style={inputLightStyle}
+              />
+            </div>
+
+            {loginError && (
+              <div
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  fontSize: '13px',
+                }}
+              >
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loggingIn}
+              style={{
+                marginTop: '4px',
+                backgroundColor: '#4f46e5',
+                color: '#ffffff',
+                border: 'none',
+                padding: '12px 16px',
+                borderRadius: '10px',
+                fontWeight: 800,
+                fontSize: '15px',
+                cursor: loggingIn ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {loggingIn
+                ? isRegister
+                  ? 'Creando cuenta...'
+                  : 'Entrando...'
+                : isRegister
+                  ? 'Crear mi cuenta'
+                  : 'Entrar a CueStage'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
+  // Stage Mode de alto contraste en tarima
+  if (stageMode) {
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          backgroundColor: '#000000',
+          color: '#ffffff',
+          padding: '24px 32px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '24px',
+        }}
+      >
+        <header
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '16px',
+            borderBottom: '2px solid #27272a',
+            paddingBottom: '16px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '12px', color: '#facc15', fontWeight: 800, letterSpacing: '0.1em' }}>
+              CUESTAGE · STAGE MODE · {activeGroup ? `${activeGroup.name.toUpperCase()} · ` : ''}
+              {effectiveRole.toUpperCase()}
+            </div>
+            <h1 style={{ margin: '4px 0 0', fontSize: '32px', fontWeight: 800 }}>
+              {activeItem ? `${activeItem.position}. ${activeItem.title}` : 'Sin canción seleccionada'}
+            </h1>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <div
+              className="mono"
+              style={{
+                backgroundColor: '#18181b',
+                border: '2px solid #facc15',
+                color: '#fde047',
+                padding: '8px 16px',
+                borderRadius: '10px',
+                fontSize: '22px',
+                fontWeight: 800,
+              }}
+            >
+              TONO: {displayedKey}
+            </div>
+
+            {activeItem?.effective_bpm && (
+              <div
+                className="mono"
+                style={{
+                  backgroundColor: '#18181b',
+                  border: '2px solid #38bdf8',
+                  color: '#7dd3fc',
+                  padding: '8px 16px',
+                  borderRadius: '10px',
+                  fontSize: '22px',
+                  fontWeight: 800,
+                }}
+              >
+                {activeItem.effective_bpm} BPM · {activeItem.time_signature}
+              </div>
+            )}
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                backgroundColor: '#111827',
+                border: '1px solid #27272a',
+                padding: '6px 10px',
+                borderRadius: '10px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setFontSize((f) => Math.max(16, f - 4))}
+                style={{
+                  padding: '8px 12px',
+                  fontSize: '17px',
+                  fontWeight: 700,
+                  backgroundColor: '#27272a',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '7px',
+                  cursor: 'pointer',
+                }}
+              >
+                A-
+              </button>
+              <span className="mono" style={{ fontSize: '15px', color: '#d4d4d8', minWidth: '46px', textAlign: 'center' }}>
+                {fontSize}px
+              </span>
+              <button
+                type="button"
+                onClick={() => setFontSize((f) => Math.min(52, f + 4))}
+                style={{
+                  padding: '8px 12px',
+                  fontSize: '17px',
+                  fontWeight: 700,
+                  backgroundColor: '#27272a',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '7px',
+                  cursor: 'pointer',
+                }}
+              >
+                A+
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setStageMode(false)}
+              style={{
+                backgroundColor: '#dc2626',
+                color: '#fff',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '11px 18px',
+                fontSize: '15px',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              Salir Stage Mode
+            </button>
+          </div>
+        </header>
+
+        {activeItem?.director_cues && (
+          <div
+            style={{
+              backgroundColor: '#292104',
+              borderLeft: '6px solid #facc15',
+              padding: '14px 20px',
+              borderRadius: '8px',
+              fontSize: '22px',
+              fontWeight: 700,
+              color: '#fef08a',
+            }}
+          >
+            CUE DIRECTOR: {activeItem.director_cues}
+          </div>
+        )}
+
+        <section style={{ flex: 1, overflowY: 'auto', padding: '12px 0' }}>
+          {activeItem ? (
+            <ChordProRenderer
+              chordpro={displayedChordPro}
+              stageMode={true}
+              fontSizePx={fontSize}
+            />
+          ) : (
+            <p style={{ fontSize: '22px', color: '#a1a1aa' }}>Selecciona una canción del setlist.</p>
+          )}
+        </section>
+
+        <footer
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            borderTop: '2px solid #27272a',
+            paddingTop: '16px',
+            gap: '16px',
+          }}
+        >
+          <button
+            type="button"
+            disabled={selectedIndex <= 0}
+            onClick={() => {
+              setLiveKeyOverride(null);
+              setSelectedIndex((i) => Math.max(0, i - 1));
+            }}
+            style={{
+              padding: '14px 24px',
+              fontSize: '19px',
+              fontWeight: 700,
+              borderRadius: '10px',
+              backgroundColor: '#18181b',
+              color: '#fff',
+              border: '1px solid #3f3f46',
+              opacity: selectedIndex <= 0 ? 0.45 : 1,
+              cursor: selectedIndex <= 0 ? 'not-allowed' : 'pointer',
+            }}
+          >
+            ← Anterior
+          </button>
+
+          <div style={{ fontSize: '18px', color: '#a1a1aa' }}>
+            Canción {items.length ? selectedIndex + 1 : 0} de {items.length}
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedIndex >= items.length - 1}
+            onClick={() => {
+              setLiveKeyOverride(null);
+              setSelectedIndex((i) => Math.min(items.length - 1, i + 1));
+            }}
+            style={{
+              backgroundColor: '#16a34a',
+              color: '#ffffff',
+              border: 'none',
+              padding: '14px 28px',
+              fontSize: '19px',
+              fontWeight: 800,
+              borderRadius: '10px',
+              opacity: selectedIndex >= items.length - 1 ? 0.45 : 1,
+              cursor: selectedIndex >= items.length - 1 ? 'not-allowed' : 'pointer',
+            }}
+          >
+            Siguiente →
+          </button>
+        </footer>
+      </main>
+    );
+  }
+
+  // Vista principal de estudio / ensayo (tema claro)
+  return (
+    <main
+      style={{
+        minHeight: '100vh',
+        backgroundColor: '#f4f6fa',
+        color: '#0f172a',
+        padding: '24px',
+      }}
+    >
+      <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
+        <header
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '16px',
+            marginBottom: '20px',
+            padding: '16px 20px',
+            ...cardLightStyle,
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0f172a' }}>
+                CueStage
+              </h1>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  letterSpacing: '0.08em',
+                  padding: '3px 9px',
+                  borderRadius: '999px',
+                  backgroundColor: isDirector ? '#fef3c7' : '#e0f2fe',
+                  color: isDirector ? '#92400e' : '#0369a1',
+                  border: isDirector ? '1px solid #fcd34d' : '1px solid #bae6fd',
+                }}
+              >
+                {isDirector ? 'DIRECTOR' : 'MÚSICO'}
+              </span>
+              <span style={{ fontSize: '13px', color: '#475569', fontWeight: 500 }}>
+                {user.name}
+              </span>
+
+              {groups.length > 0 && (
+                <select
+                  value={selectedGroupId}
+                  onChange={(e) => handleSelectGroup(e.target.value)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    backgroundColor: '#f8fafc',
+                    color: '#0f172a',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                  }}
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.my_role === 'director' ? 'Director' : 'Músico'})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {activeGroup && (
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: '12px',
+                    color: '#334155',
+                    backgroundColor: '#f1f5f9',
+                    border: '1px solid #e2e8f0',
+                    padding: '4px 8px',
+                    borderRadius: '6px',
+                  }}
+                >
+                  Código: {activeGroup.invite_code}
+                </span>
+              )}
+            </div>
+            <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '13px' }}>
+              Repertorios por grupo, transposición ChordPro en tiempo real y señales de escenario
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+            {statusMessage && (
+              <span style={{ fontSize: '13px', color: '#15803d', fontWeight: 600 }}>
+                {statusMessage}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowGroupsPanel((v) => !v)}
+              style={{
+                backgroundColor: '#ffffff',
+                color: '#0f172a',
+                border: '1px solid #cbd5e1',
+                padding: '10px 14px',
+                borderRadius: '9px',
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '13px',
+              }}
+            >
+              {showGroupsPanel ? 'Cerrar grupos' : 'Grupos y roles'}
+            </button>
+
+            {isDirector && (
+              <button
+                type="button"
+                onClick={() => setShowNewSongForm((v) => !v)}
+                style={{
+                  backgroundColor: '#eef2ff',
+                  color: '#3730a3',
+                  border: '1px solid #c7d2fe',
+                  padding: '10px 14px',
+                  borderRadius: '9px',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                }}
+              >
+                {showNewSongForm ? 'Cerrar editor' : '+ Nueva canción'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setStageMode(true)}
+              style={{
+                backgroundColor: '#0f172a',
+                color: '#facc15',
+                border: 'none',
+                padding: '10px 18px',
+                borderRadius: '9px',
+                cursor: 'pointer',
+                fontWeight: 800,
+                fontSize: '13px',
+              }}
+            >
+              Stage Mode
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                backgroundColor: '#ffffff',
+                color: '#475569',
+                border: '1px solid #cbd5e1',
+                padding: '10px 14px',
+                borderRadius: '9px',
+                cursor: 'pointer',
+                fontWeight: 600,
+                fontSize: '13px',
+              }}
+            >
+              Salir
+            </button>
+          </div>
+        </header>
+
+        {/* Panel de Grupos, Código de Invitación y Roles de Miembros */}
+        {showGroupsPanel && (
+          <section
+            style={{
+              ...cardLightStyle,
+              padding: '20px',
+              marginBottom: '24px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '20px',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
+              <form onSubmit={handleCreateGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#92400e' }}>
+                  Crear nuevo grupo (serás Director)
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    placeholder="Nombre del grupo o banda"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    style={{ ...inputLightStyle, flex: 1 }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      backgroundColor: '#d97706',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '9px 14px',
+                      borderRadius: '8px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Crear
+                  </button>
+                </div>
+              </form>
+
+              <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0369a1' }}>
+                  Unirse a un grupo con código (entras como Músico)
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    placeholder="Ej. CUE-A1B2C3"
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value)}
+                    style={{ ...inputLightStyle, flex: 1 }}
+                  />
+                  <button
+                    type="submit"
+                    style={{
+                      backgroundColor: '#0284c7',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '9px 14px',
+                      borderRadius: '8px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Unirme
+                  </button>
+                </div>
+              </form>
+
+              {groupFeedback && (
+                <div style={{ fontSize: '13px', color: '#15803d', fontWeight: 600 }}>
+                  {groupFeedback}
+                </div>
+              )}
+            </div>
+
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '10px' }}>
+                Miembros en {activeGroup?.name ?? 'el grupo'}
+              </div>
+              {members.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                  Sin miembros cargados.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {members.map((m) => {
+                    const nextRole: UserRole = m.role === 'director' ? 'musico' : 'director';
+                    return (
+                      <div
+                        key={m.user_id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '9px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{m.name}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            {m.email} · <strong>{m.role === 'director' ? 'Director' : 'Músico'}</strong>
+                          </div>
+                        </div>
+
+                        {isDirector && (
+                          <button
+                            type="button"
+                            onClick={() => handleChangeMemberRole(m.user_id, nextRole)}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: '7px',
+                              border: '1px solid #cbd5e1',
+                              backgroundColor: '#ffffff',
+                              color: m.role === 'director' ? '#0369a1' : '#92400e',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {m.role === 'director' ? 'Pasar a Músico' : 'Hacer Director'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {isDirector && showNewSongForm && (
+          <form
+            onSubmit={handleCreateSong}
+            style={{
+              ...cardLightStyle,
+              padding: '18px',
+              marginBottom: '24px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gap: '12px',
+            }}
+          >
+            <input
+              placeholder="Título de la canción *"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              required
+              style={inputLightStyle}
+            />
+            <input
+              placeholder="Artista / Banda"
+              value={newArtist}
+              onChange={(e) => setNewArtist(e.target.value)}
+              style={inputLightStyle}
+            />
+            <select
+              value={newOriginalKey}
+              onChange={(e) => setNewOriginalKey(e.target.value)}
+              style={inputLightStyle}
+            >
+              {MUSICAL_KEYS.map((k) => (
+                <option key={k} value={k}>Tono original: {k}</option>
+              ))}
+            </select>
+            <input
+              type="number"
+              placeholder="BPM"
+              value={newBpm}
+              onChange={(e) => setNewBpm(e.target.value)}
+              style={inputLightStyle}
+            />
+            <textarea
+              placeholder="Letra con acordes en formato ChordPro, ej: [G]Aquí estamos [Em7]hoy"
+              value={newChordPro}
+              onChange={(e) => setNewChordPro(e.target.value)}
+              rows={3}
+              required
+              style={{
+                ...inputLightStyle,
+                gridColumn: '1 / -1',
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                backgroundColor: '#4f46e5',
+                color: '#ffffff',
+                border: 'none',
+                padding: '10px 16px',
+                borderRadius: '8px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Guardar en repertorio
+            </button>
+          </form>
+        )}
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+            gap: '20px',
+            alignItems: 'start',
+          }}
+        >
+          {/* Columna 1: Setlists */}
+          <aside
+            style={{
+              ...cardLightStyle,
+              padding: '18px',
+              minWidth: 0,
+            }}
+          >
+            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+              Setlists
+            </h2>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+              {setlists.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                  No hay setlists creados aún en este grupo.
+                </p>
+              ) : (
+                setlists.map((sl) => {
+                  const active = sl.id === selectedSetlistId;
+                  return (
+                    <button
+                      key={sl.id}
+                      type="button"
+                      onClick={() => loadSetlistDetail(sl.id)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '11px 13px',
+                        borderRadius: '10px',
+                        border: active ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                        backgroundColor: active ? '#eef2ff' : '#f8fafc',
+                        color: '#0f172a',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: '14px' }}>{sl.name}</div>
+                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                        {sl.event_date ?? 'Sin fecha'} · {sl.song_count} canciones
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {isDirector && selectedGroupId && (
+              <form
+                onSubmit={handleCreateSetlist}
+                style={{
+                  paddingTop: '14px',
+                  borderTop: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                  Nuevo setlist
+                </div>
+                <input
+                  placeholder="Ej. Servicio Domingo AM"
+                  value={newSetlistName}
+                  onChange={(e) => setNewSetlistName(e.target.value)}
+                  style={inputLightStyle}
+                />
+                <input
+                  type="date"
+                  value={newSetlistDate}
+                  onChange={(e) => setNewSetlistDate(e.target.value)}
+                  style={inputLightStyle}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    backgroundColor: '#0f172a',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                  }}
+                >
+                  + Crear setlist
+                </button>
+              </form>
+            )}
+          </aside>
+
+          {/* Columna 2: Visor principal ChordPro */}
+          <section
+            style={{
+              ...cardLightStyle,
+              padding: '22px',
+              minWidth: 0,
+            }}
+          >
+            {activeItem ? (
+              <>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                    paddingBottom: '16px',
+                    marginBottom: '18px',
+                    borderBottom: '1px solid #e2e8f0',
+                  }}
+                >
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>
+                      {activeItem.position}. {activeItem.title}
+                    </h2>
+                    <div style={{ color: '#64748b', fontSize: '13px', marginTop: '4px' }}>
+                      {activeItem.artist ?? 'Artista no especificado'} · Original:{' '}
+                      <strong className="mono" style={{ color: '#0f172a' }}>{activeItem.original_key}</strong>
+                      {activeItem.effective_bpm ? ` · ${activeItem.effective_bpm} BPM` : ''}
+                      {` · ${activeItem.time_signature}`}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+                      Tono en vivo:
+                    </span>
+                    <select
+                      value={displayedKey}
+                      onChange={(e) => setLiveKeyOverride(e.target.value)}
+                      className="mono"
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        backgroundColor: '#fef3c7',
+                        color: '#92400e',
+                        border: '1px solid #f59e0b',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {MUSICAL_KEYS.map((k) => (
+                        <option key={k} value={k}>
+                          {k}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {activeItem.director_cues && (
+                  <div
+                    style={{
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      color: '#92400e',
+                      padding: '12px 16px',
+                      borderRadius: '10px',
+                      marginBottom: '20px',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Cue del director: {activeItem.director_cues}
+                  </div>
+                )}
+
+                <ChordProRenderer chordpro={displayedChordPro} fontSizePx={21} />
+              </>
+            ) : (
+              <div style={{ padding: '36px 12px', textAlign: 'center', color: '#64748b' }}>
+                Selecciona un setlist y agrega canciones para ver su partitura en ChordPro.
+              </div>
+            )}
+          </section>
+
+          {/* Columna 3: Orden del setlist y agregar canción */}
+          <aside
+            style={{
+              ...cardLightStyle,
+              padding: '18px',
+              minWidth: 0,
+            }}
+          >
+            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+              Orden del setlist
+            </h2>
+
+            {items.length === 0 ? (
+              <p style={{ color: '#64748b', fontSize: '13px', margin: '0 0 14px' }}>
+                Aún no hay canciones en este setlist.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {items.map((item, idx) => {
+                  const isCurrent = idx === selectedIndex;
+                  return (
+                    <button
+                      key={item.item_id}
+                      type="button"
+                      onClick={() => {
+                        setLiveKeyOverride(null);
+                        setSelectedIndex(idx);
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        border: isCurrent ? '1.5px solid #d97706' : '1px solid #e2e8f0',
+                        backgroundColor: isCurrent ? '#fffbeb' : '#f8fafc',
+                        color: '#0f172a',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                        <strong style={{ fontSize: '13px' }}>
+                          {item.position}. {item.title}
+                        </strong>
+                        <span className="mono" style={{ color: '#b45309', fontWeight: 800 }}>
+                          {item.effective_key}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                        {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
+                        {item.director_cues ? ` · ${item.director_cues}` : ''}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {isDirector && selectedSetlistId && (
+              <form
+                onSubmit={handleAddSongToSetlist}
+                style={{
+                  marginTop: '16px',
+                  paddingTop: '14px',
+                  borderTop: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                  Agregar canción al setlist
+                </div>
+                <select
+                  value={songToAddId}
+                  onChange={(e) => setSongToAddId(e.target.value)}
+                  style={inputLightStyle}
+                >
+                  {songs.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title} (Orig: {s.original_key})
+                    </option>
+                  ))}
+                </select>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '8px' }}>
+                  <input
+                    placeholder="Tono (ej. A)"
+                    value={targetKeyInput}
+                    onChange={(e) => setTargetKeyInput(e.target.value)}
+                    style={inputLightStyle}
+                  />
+                  <input
+                    type="number"
+                    placeholder="BPM"
+                    value={bpmOverrideInput}
+                    onChange={(e) => setBpmOverrideInput(e.target.value)}
+                    style={inputLightStyle}
+                  />
+                </div>
+                <input
+                  placeholder="Cue / señal del director"
+                  value={cuesInput}
+                  onChange={(e) => setCuesInput(e.target.value)}
+                  style={inputLightStyle}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    backgroundColor: '#4f46e5',
+                    color: '#ffffff',
+                    border: 'none',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Añadir al setlist
+                </button>
+              </form>
+            )}
+          </aside>
+        </div>
+      </div>
+    </main>
+  );
+}
