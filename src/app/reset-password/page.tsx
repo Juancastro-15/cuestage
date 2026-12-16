@@ -1,10 +1,22 @@
 'use client';
 
-import { Suspense, useState, type FormEvent } from 'react';
+import React, { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-function ResetPasswordForm() {
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  minWidth: 0,
+  padding: '10px 12px',
+  borderRadius: '10px',
+  backgroundColor: '#f8fafc',
+  color: '#0f172a',
+  border: '1px solid #cbd5e1',
+  fontSize: '14px',
+  boxSizing: 'border-box',
+};
+
+function ResetPasswordCard() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
@@ -15,7 +27,7 @@ function ResetPasswordForm() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setMessage(null);
@@ -55,7 +67,7 @@ function ResetPasswordForm() {
         setPassword('');
         setConfirmPassword('');
         setTimeout(() => {
-          router.push('/login');
+          router.push('/');
         }, 1800);
       }
     } catch {
@@ -66,79 +78,150 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-      <div className="mb-6">
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          CueStage
-        </p>
-        <h1 className="text-2xl font-bold text-slate-900 mt-1">
-          Nueva contraseña
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Elige una contraseña segura para volver a tu cuenta.
-        </p>
+    <div
+      style={{
+        width: '100%',
+        maxWidth: '420px',
+        backgroundColor: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '16px',
+        padding: '28px',
+        boxShadow: '0 20px 45px rgba(15, 23, 42, 0.08)',
+      }}
+    >
+      <div
+        style={{
+          display: 'inline-block',
+          fontSize: '11px',
+          fontWeight: 800,
+          letterSpacing: '0.1em',
+          color: '#4338ca',
+          backgroundColor: '#eef2ff',
+          border: '1px solid #c7d2fe',
+          padding: '4px 10px',
+          borderRadius: '999px',
+          marginBottom: '12px',
+        }}
+      >
+        CUESTAGE · NUEVA CLAVE
       </div>
 
+      <h1
+        style={{
+          margin: '0 0 6px',
+          fontSize: '26px',
+          fontWeight: 800,
+          color: '#0f172a',
+        }}
+      >
+        Nueva contraseña
+      </h1>
+      <p style={{ margin: '0 0 18px', color: '#64748b', fontSize: '14px' }}>
+        Elige una contraseña segura para volver a tu cuenta.
+      </p>
+
       {!token ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 space-y-3">
-          <p>Este enlace no contiene un código de recuperación válido.</p>
+        <div
+          style={{
+            backgroundColor: '#fffbeb',
+            border: '1px solid #fde68a',
+            color: '#92400e',
+            padding: '14px',
+            borderRadius: '10px',
+            fontSize: '13px',
+          }}
+        >
+          <p style={{ margin: '0 0 8px' }}>
+            Este enlace no contiene un código de recuperación válido.
+          </p>
           <Link
             href="/forgot-password"
-            className="inline-block font-medium text-slate-900 underline"
+            style={{ fontWeight: 700, color: '#4f46e5', textDecoration: 'none' }}
           >
             Solicitar un nuevo enlace
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
+        >
           <div>
             <label
               htmlFor="password"
-              className="block text-sm font-medium text-slate-700 mb-1"
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: '#334155',
+                marginBottom: '6px',
+              }}
             >
               Nueva contraseña
             </label>
             <input
               id="password"
               type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Mínimo 8 caracteres"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+              required
+              autoComplete="new-password"
+              style={inputStyle}
             />
           </div>
 
           <div>
             <label
               htmlFor="confirmPassword"
-              className="block text-sm font-medium text-slate-700 mb-1"
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: '#334155',
+                marginBottom: '6px',
+              }}
             >
               Confirmar contraseña
             </label>
             <input
               id="confirmPassword"
               type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Repite la nueva contraseña"
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-900"
+              required
+              autoComplete="new-password"
+              style={inputStyle}
             />
           </div>
 
           {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+            <div
+              style={{
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#b91c1c',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                fontSize: '13px',
+              }}
+            >
               {error}
             </div>
           )}
 
           {message && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+            <div
+              style={{
+                backgroundColor: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#065f46',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                fontSize: '13px',
+              }}
+            >
               {message}
             </div>
           )}
@@ -146,17 +229,40 @@ function ResetPasswordForm() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+            style={{
+              marginTop: '4px',
+              backgroundColor: '#4f46e5',
+              color: '#ffffff',
+              border: 'none',
+              padding: '12px 16px',
+              borderRadius: '10px',
+              fontWeight: 800,
+              fontSize: '15px',
+              cursor: loading ? 'not-allowed' : 'pointer',
+              opacity: loading ? 0.7 : 1,
+            }}
           >
             {loading ? 'Guardando...' : 'Guardar nueva contraseña'}
           </button>
         </form>
       )}
 
-      <div className="mt-6 pt-4 border-t border-slate-100 text-center">
+      <div
+        style={{
+          marginTop: '20px',
+          paddingTop: '14px',
+          borderTop: '1px solid #e2e8f0',
+          textAlign: 'center',
+        }}
+      >
         <Link
-          href="/login"
-          className="text-sm font-medium text-slate-600 hover:text-slate-900"
+          href="/"
+          style={{
+            fontSize: '13px',
+            fontWeight: 600,
+            color: '#4f46e5',
+            textDecoration: 'none',
+          }}
         >
           Volver a iniciar sesión
         </Link>
@@ -167,15 +273,35 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <main className="min-h-screen bg-[#f8fafc] text-slate-900 flex items-center justify-center p-4">
+    <main
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: '24px',
+        background:
+          'radial-gradient(circle at top, rgba(79, 70, 229, 0.08), transparent 60%), #f1f5f9',
+        color: '#0f172a',
+      }}
+    >
       <Suspense
         fallback={
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-600">
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '420px',
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '16px',
+              padding: '24px',
+              color: '#475569',
+            }}
+          >
             Cargando...
           </div>
         }
       >
-        <ResetPasswordForm />
+        <ResetPasswordCard />
       </Suspense>
     </main>
   );
