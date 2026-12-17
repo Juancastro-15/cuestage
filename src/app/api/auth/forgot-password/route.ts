@@ -36,6 +36,15 @@ async function sendResetEmail({
       from,
       to: [to],
       subject: 'Restablece tu contraseña en CueStage',
+      text: [
+        'Recuperar contraseña · CueStage',
+        '',
+        'Recibimos una solicitud para restablecer la contraseña de tu cuenta en CueStage.',
+        'Abre este enlace para crear una nueva contraseña (vence en 30 minutos y es de un solo uso):',
+        resetUrl,
+        '',
+        'Si tú no solicitaste este cambio, puedes ignorar este correo.',
+      ].join('\n'),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #0f172a;">
           <h2 style="margin-bottom: 12px;">Recuperar contraseña · CueStage</h2>
@@ -45,9 +54,22 @@ async function sendResetEmail({
           <p style="margin: 24px 0;">
             <a
               href="${resetUrl}"
+              target="_blank"
+              rel="noopener noreferrer"
               style="background-color: #4f46e5; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;"
             >
               Crear nueva contraseña
+            </a>
+          </p>
+          <p style="font-size: 12px; line-height: 1.5; color: #64748b; word-break: break-all;">
+            Si el botón no funciona, copia y pega este enlace en tu navegador:<br />
+            <a
+              href="${resetUrl}"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="color: #4f46e5; text-decoration: underline;"
+            >
+              ${resetUrl}
             </a>
           </p>
           <p style="font-size: 13px; line-height: 1.5; color: #64748b;">
