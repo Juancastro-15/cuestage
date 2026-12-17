@@ -51,27 +51,20 @@ async function sendResetEmail({
           <p style="line-height: 1.5; color: #334155;">
             Recibimos una solicitud para restablecer la contraseña de tu cuenta en CueStage.
           </p>
-          <p style="margin: 24px 0;">
-            <a
-              href="${resetUrl}"
-              target="_blank"
-              rel="noopener noreferrer"
-              style="background-color: #4f46e5; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;"
-            >
-              Crear nueva contraseña
-            </a>
-          </p>
-          <p style="font-size: 12px; line-height: 1.5; color: #64748b; word-break: break-all;">
-            Si el botón no funciona, copia y pega este enlace en tu navegador:<br />
-            <a
-              href="${resetUrl}"
-              target="_blank"
-              rel="noopener noreferrer"
-              style="color: #4f46e5; text-decoration: underline;"
-            >
-              ${resetUrl}
-            </a>
-          </p>
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 24px 0;">
+            <tr>
+              <td align="center" bgcolor="#4f46e5" style="border-radius: 8px;">
+                <a
+                  href="${resetUrl}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style="display: inline-block; padding: 12px 22px; font-family: Arial, sans-serif; font-size: 15px; font-weight: bold; color: #ffffff; text-decoration: none; border-radius: 8px;"
+                >
+                  Crear nueva contraseña
+                </a>
+              </td>
+            </tr>
+          </table>
           <p style="font-size: 13px; line-height: 1.5; color: #64748b;">
             Este enlace vence en 30 minutos y solo se puede usar una vez. Si tú no solicitaste este cambio, puedes ignorar este correo.
           </p>
@@ -129,8 +122,11 @@ export async function POST(req: Request) {
     const rawBaseUrl =
       process.env.APP_URL ||
       (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : new URL(req.url).origin);
-    const baseUrl = rawBaseUrl.replace(/\/+$/, '');
-    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+    const normalizedBaseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
+    const baseUrl = /^https?:\/\//i.test(normalizedBaseUrl)
+      ? normalizedBaseUrl
+      : `https://${normalizedBaseUrl}`;
+    const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
     await sendResetEmail({
       to: String(user.email),
