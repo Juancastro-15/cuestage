@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminUsersModal } from '@/components/AdminUsersModal';
+import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
 import { LibraryModal } from '@/components/LibraryModal';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
@@ -143,6 +144,8 @@ export default function CueStageHomePage() {
     '[G]Aquí estamos [Em7]hoy\n[C]Rindiendo todo [D]el ser'
   );
   const [showNewSongForm, setShowNewSongForm] = useState(false);
+  const [showSongPreview, setShowSongPreview] = useState(true);
+  const chordTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) ?? null,
@@ -1354,31 +1357,86 @@ export default function CueStageHomePage() {
               onChange={(e) => setNewBpm(e.target.value)}
               style={inputLightStyle}
             />
+
+            <ChordEditorToolbar
+              textareaRef={chordTextareaRef}
+              value={newChordPro}
+              onChange={setNewChordPro}
+              originalKey={newOriginalKey}
+            />
+
             <textarea
+              ref={chordTextareaRef}
               placeholder="Letra con acordes en formato ChordPro, ej: [G]Aquí estamos [Em7]hoy"
               value={newChordPro}
               onChange={(e) => setNewChordPro(e.target.value)}
-              rows={3}
+              rows={4}
               required
               style={{
                 ...inputLightStyle,
                 gridColumn: '1 / -1',
               }}
             />
-            <button
-              type="submit"
+
+            <div
               style={{
-                backgroundColor: '#4f46e5',
-                color: '#ffffff',
-                border: 'none',
-                padding: '10px 16px',
-                borderRadius: '8px',
-                fontWeight: 700,
-                cursor: 'pointer',
+                gridColumn: '1 / -1',
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '10px',
               }}
             >
-              Guardar en repertorio
-            </button>
+              <button
+                type="submit"
+                style={{
+                  backgroundColor: '#4f46e5',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '10px 16px',
+                  borderRadius: '8px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Guardar en repertorio
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSongPreview((v) => !v)}
+                style={{
+                  backgroundColor: '#f8fafc',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
+                  padding: '9px 14px',
+                  borderRadius: '8px',
+                  fontWeight: 700,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                }}
+              >
+                {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
+              </button>
+            </div>
+
+            {showSongPreview && (
+              <div
+                style={{
+                  gridColumn: '1 / -1',
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ fontSize: '11px', fontWeight: 800, color: '#64748b', marginBottom: '8px' }}>
+                  VISTA PREVIA EN VIVO
+                </div>
+                <ChordProRenderer chordpro={newChordPro} fontSizePx={19} />
+              </div>
+            )}
           </form>
         )}
 
