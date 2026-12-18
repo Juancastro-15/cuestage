@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+export type ResolvedTheme = 'light' | 'dark';
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type StageThemeMode = 'auto' | 'dark';
 export type ChordColorLight = '#1d4ed8' | '#4338ca' | '#b45309';
@@ -39,7 +40,7 @@ const STORAGE_KEY = 'cuestage:settings:v1';
 
 export function useCueStageSettings() {
   const [settings, setSettings] = useState<CueStageSettings>(DEFAULT_SETTINGS);
-  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>('light');
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>('light');
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export function useCueStageSettings() {
         setSettings((prev) => ({ ...prev, ...parsed }));
       }
     } catch {
-      // Ignorar errores de almacenamiento
+      // Ignorar errores de lectura
     } finally {
       setHydrated(true);
     }
@@ -61,7 +62,7 @@ export function useCueStageSettings() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
     } catch {
-      // Ignorar errores de cuota
+      // Ignorar errores de escritura
     }
   }, [settings, hydrated]);
 
@@ -73,7 +74,7 @@ export function useCueStageSettings() {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  const resolvedTheme: 'light' | 'dark' =
+  const resolvedTheme: ResolvedTheme =
     settings.themePreference === 'system' ? systemTheme : settings.themePreference;
 
   const updateSetting = useCallback(
@@ -87,11 +88,5 @@ export function useCueStageSettings() {
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
-  return {
-    settings,
-    resolvedTheme,
-    systemTheme,
-    updateSetting,
-    resetSettings,
-  };
+  return { settings, resolvedTheme, updateSetting, resetSettings };
 }

@@ -1,20 +1,21 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AdminUsersModal } from '@/components/AdminUsersModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
 import { LibraryModal } from '@/components/LibraryModal';
+import { SettingsModal } from '@/components/SettingsModal';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
+import { type ResolvedTheme, useCueStageSettings } from '@/hooks/useCueStageSettings';
 import { transposeChordPro } from '@/lib/transpose';
-import Link from 'next/link';
 
 const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 type UserRole = 'director' | 'musico';
 type AuthMode = 'login' | 'register';
-type ResolvedTheme = 'light' | 'dark';
 
 interface SessionUser {
   id: string;
@@ -74,21 +75,6 @@ interface SongRecord {
   content_chordpro: string;
   general_notes: string | null;
   source_global_song_id?: string | null;
-}
-
-function useSystemTheme(): ResolvedTheme {
-  const [theme, setTheme] = useState<ResolvedTheme>('light');
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const sync = () => setTheme(media.matches ? 'dark' : 'light');
-
-    sync();
-    media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
-
-  return theme;
 }
 
 function getThemePalette(theme: ResolvedTheme) {
@@ -155,8 +141,8 @@ function getThemePalette(theme: ResolvedTheme) {
 }
 
 export default function CueStageHomePage() {
-  const systemTheme = useSystemTheme();
-  const palette = useMemo(() => getThemePalette(systemTheme), [systemTheme]);
+  const { settings, resolvedTheme, updateSetting, resetSettings } = useCueStageSettings();
+  const palette = useMemo(() => getThemePalette(resolvedTheme), [resolvedTheme]);
 
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isReviewer, setIsReviewer] = useState<boolean>(false);
@@ -186,7 +172,7 @@ export default function CueStageHomePage() {
 
   const [stageMode, setStageMode] = useState<boolean>(false);
   const [stageForceDark, setStageForceDark] = useState<boolean>(false);
-  const [fontSize, setFontSize] = useState<number>(26);
+  const [fontSize, setFontSize] = useState<number>(settings.stageFontSize);
   const [liveKeyOverride, setLiveKeyOverride] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
@@ -209,8 +195,61 @@ export default function CueStageHomePage() {
     '[G]Aquí estamos [Em7]hoy\n[C]Rindiendo todo [D]el ser'
   );
   const [showNewSongForm, setShowNewSongForm] = useState(false);
-  const [showSongPreview, setShowSongPreview] = useState(true);
+  const [showSongPreview, setShowSongPreview] = useState(settings.showSongPreviewByDefault);
   const chordTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setShowSongPreview(settings.showSongPreviewByDefault);
+  }, [settings.showSongPreviewByDefault]);
+
+  // Wake Lock en Stage Mode cuando está habilitado en Ajustes
+  useEffect(() => {
+    if (!stageMode || !settings.keepScreenAwake || typeof navigator === 'undefined') {
+      return;
+    }
+
+    let sentinel: { release?: () => Promise<void> } | null = null;
+    let active = true;
+
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+
+    const requestLock = async () => {
+      try {
+        if (!nav.wakeLock) return;
+        const lock = await nav.wakeLock.request('screen');
+        if (!active) {
+          await lock.release?.();
+          return;
+        }
+        sentinel = lock;
+      } catch {
+        // Ignorar si el navegador o el estado actual no permiten Wake Lock
+      }
+    };
+
+    requestLock();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && active) {
+        requestLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      sentinel?.release?.().catch(() => {});
+    };
+  }, [stageMode, settings.keepScreenAwake]);
+
+  function openStageMode() {
+    setStageForceDark(settings.stageDefaultMode === 'dark');
+    setFontSize(settings.stageFontSize);
+    setStageMode(true);
+  }
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) ?? null,
@@ -607,7 +646,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Pantalla de Login / Registro (adapta al tema del sistema)
+  // Pantalla de Login / Registro
   if (!user) {
     const isRegister = authMode === 'register';
 
@@ -845,7 +884,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Stage Mode: sigue el tema del sistema por defecto, con opción de forzar negro en tarima
+  // Stage Mode
   if (stageMode) {
     const isStageDark = stageForceDark || palette.isDark;
     const stageTheme: ResolvedTheme = isStageDark ? 'dark' : 'light';
@@ -907,7 +946,7 @@ export default function CueStageHomePage() {
               TONO: {displayedKey}
             </div>
 
-            {activeItem?.effective_bpm && (
+            {settings.showBpmBadgeInStage && activeItem?.effective_bpm && (
               <div
                 className="mono"
                 style={{
@@ -1025,7 +1064,7 @@ export default function CueStageHomePage() {
           </div>
         </header>
 
-        {activeItem?.director_cues && (
+        {settings.showDirectorCuesInStage && activeItem?.director_cues && (
           <div
             style={{
               backgroundColor: isStageDark ? '#292104' : '#fffbeb',
@@ -1046,6 +1085,7 @@ export default function CueStageHomePage() {
             <ChordProRenderer
               chordpro={displayedChordPro}
               stageMode={isStageDark}
+              theme={stageTheme}
               fontSizePx={fontSize}
             />
           ) : (
@@ -1117,7 +1157,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Vista principal de estudio / ensayo (sigue el tema del sistema)
+  // Vista principal de estudio / ensayo
   return (
     <main
       style={{
@@ -1213,7 +1253,7 @@ export default function CueStageHomePage() {
               </span>
             )}
 
-            {isReviewer && <AdminUsersModal theme={systemTheme} />}
+            {isReviewer && <AdminUsersModal theme={resolvedTheme} />}
 
             <button
               type="button"
@@ -1261,7 +1301,7 @@ export default function CueStageHomePage() {
                   service_date: sl.event_date,
                 }))}
                 activeSetlistId={selectedSetlistId || null}
-                theme={systemTheme}
+                theme={resolvedTheme}
                 onAdopted={async ({ addedToSetlist }) => {
                   setStatusMessage(
                     addedToSetlist
@@ -1276,14 +1316,23 @@ export default function CueStageHomePage() {
               />
             )}
 
-            <TunerDrawer variant={systemTheme} theme={systemTheme} />
+            <TunerDrawer variant={resolvedTheme} theme={resolvedTheme} />
+
+            <SettingsModal
+              theme={resolvedTheme}
+              settings={settings}
+              userEmail={user.email}
+              userName={user.name}
+              groupName={activeGroup?.name ?? null}
+              roleLabel={isDirector ? 'Director' : 'Músico'}
+              onUpdate={updateSetting}
+              onReset={resetSettings}
+              onLogout={handleLogout}
+            />
 
             <button
               type="button"
-              onClick={() => {
-                setStageForceDark(false);
-                setStageMode(true);
-              }}
+              onClick={openStageMode}
               style={{
                 backgroundColor: palette.stageBtnBg,
                 color: palette.stageBtnText,
@@ -1296,23 +1345,6 @@ export default function CueStageHomePage() {
               }}
             >
               Stage Mode
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{
-                backgroundColor: palette.secondaryBtnBg,
-                color: palette.textSecondary,
-                border: `1px solid ${palette.secondaryBtnBorder}`,
-                padding: '10px 14px',
-                borderRadius: '9px',
-                cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: '13px',
-              }}
-            >
-              Salir
             </button>
           </div>
         </header>
@@ -1574,7 +1606,7 @@ export default function CueStageHomePage() {
                 <div style={{ fontSize: '11px', fontWeight: 800, color: palette.textSecondary, marginBottom: '8px' }}>
                   VISTA PREVIA EN VIVO
                 </div>
-                <ChordProRenderer chordpro={newChordPro} fontSizePx={19} />
+                <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} />
               </div>
             )}
           </form>
@@ -1720,7 +1752,7 @@ export default function CueStageHomePage() {
                         <SubmitToLibraryModal
                           groupId={selectedGroupId}
                           song={activeSongRecord}
-                          theme={systemTheme}
+                          theme={resolvedTheme}
                           onSubmitted={async () => {
                             setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
                           }}
@@ -1769,7 +1801,11 @@ export default function CueStageHomePage() {
                   </div>
                 )}
 
-                <ChordProRenderer chordpro={displayedChordPro} fontSizePx={21} />
+                <ChordProRenderer
+                  chordpro={displayedChordPro}
+                  theme={resolvedTheme}
+                  fontSizePx={settings.studyFontSize}
+                />
               </>
             ) : (
               <div style={{ padding: '36px 12px', textAlign: 'center', color: palette.textSecondary }}>
