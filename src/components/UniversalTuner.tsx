@@ -55,11 +55,17 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
   const [a4, setA4] = useState(440);
   const [preset, setPreset] = useState<keyof typeof INSTRUMENT_PRESETS>('chromatic');
   const [reading, setReading] = useState<TunerReading | null>(null);
+  const [needleCents, setNeedleCents] = useState(0);
+  const [signalLevel, setSignalLevel] = useState(0);
   const [activeTone, setActiveTone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const a4Ref = useRef(a4);
+  const presetRef = useRef(preset);
   const historyRef = useRef<TunerReading[]>([]);
+  const targetCentsRef = useRef(0);
+  const currentCentsRef = useRef(0);
+  const lastPitchTimeRef = useRef(0);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -93,6 +99,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         idleNote: '#475569',
         inTune: '#34d399',
         needle: '#818cf8',
+        warn: '#fbbf24',
         toneActiveBg: 'rgba(245, 158, 11, 0.2)',
         toneActiveText: '#fde68a',
         toneActiveBorder: '#f59e0b',
@@ -109,11 +116,19 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         idleNote: '#94a3b8',
         inTune: '#16a34a',
         needle: '#4f46e5',
+        warn: '#d97706',
         toneActiveBg: '#fef3c7',
         toneActiveText: '#92400e',
         toneActiveBorder: '#f59e0b',
         errorText: '#dc2626',
       };
+
+  useEffect(() => {
+    presetRef.current = preset;
+    if (analyserRef.current && audioCtxRef.current) {
+      analyserRef.current.fftSize = preset === 'bass' ? 4096 : 2048;
+    }
+  }, [preset]);
 
   useEffect(() => {
     a4Ref.current = a4;
@@ -122,7 +137,9 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         .map((item) => frequencyToNote(item.frequency, a4))
         .filter((item): item is TunerReading => item !== null);
       historyRef.current = recalibrated;
-      setReading(smoothReadings(recalibrated, 5, a4));
+      const smoothed = smoothReadings(recalibrated, 3, a4);
+      setReading(smoothed);
+      if (smoothed) targetCentsRef.current = Math.max(-50, Math.min(50, smoothed.cents));
     }
   }, [a4]);
 
@@ -188,8 +205,12 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
     audioCtxRef.current = null;
     analyserRef.current = null;
     historyRef.current = [];
+    targetCentsRef.current = 0;
+    currentCentsRef.current = 0;
     setListening(false);
     setReading(null);
+    setNeedleCents(0);
+    setSignalLevel(0);
   };
 
   const startTuner = async () => {
@@ -208,29 +229,58 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 4096;
+      analyser.fftSize = presetRef.current === 'bass' ? 4096 : 2048;
       source.connect(analyser);
 
       audioCtxRef.current = ctx;
       analyserRef.current = analyser;
       streamRef.current = stream;
       historyRef.current = [];
+      lastPitchTimeRef.current = performance.now();
       setListening(true);
 
-      const data = new Float32Array(analyser.fftSize);
-      const tick = () => {
+      const tick = (now: number) => {
         if (!analyserRef.current || !audioCtxRef.current) return;
+        const fftSize = analyserRef.current.fftSize;
+        const data = new Float32Array(fftSize);
         analyserRef.current.getFloatTimeDomainData(data);
+
+        // Medidor rápido de ataque / RMS
+        let sumSq = 0;
+        for (let i = 0; i < fftSize; i++) sumSq += data[i] * data[i];
+        const rms = Math.sqrt(sumSq / fftSize);
+        const level = Math.min(1, Math.max(0, (rms - 0.008) / 0.14));
+        setSignalLevel((prev) => prev + (level - prev) * 0.35);
+
         const pitch = detectPitchAutocorrelation(
           data,
           audioCtxRef.current.sampleRate,
           a4Ref.current
         );
+
         if (pitch) {
-          historyRef.current = [...historyRef.current.slice(-7), pitch];
-          const smoothed = smoothReadings(historyRef.current, 5, a4Ref.current);
-          if (smoothed) setReading(smoothed);
+          lastPitchTimeRef.current = now;
+          const prev = historyRef.current[historyRef.current.length - 1];
+          // Si cambia mucho de nota/octava de golpe, limpia historial para responder rápido
+          if (prev && Math.abs(prev.midi - pitch.midi) >= 5) {
+            historyRef.current = [pitch];
+          } else {
+            historyRef.current = [...historyRef.current.slice(-4), pitch];
+          }
+          const smoothed = smoothReadings(historyRef.current, 3, a4Ref.current) ?? pitch;
+          setReading(smoothed);
+          targetCentsRef.current = Math.max(-50, Math.min(50, smoothed.cents));
+        } else if (now - lastPitchTimeRef.current > 380) {
+          historyRef.current = [];
+          setReading(null);
+          targetCentsRef.current = 0;
         }
+
+        // Física suave de aguja (respuesta rápida en ataque, sin rebotes duros)
+        const lerp = pitch ? 0.32 : 0.14;
+        currentCentsRef.current += (targetCentsRef.current - currentCentsRef.current) * lerp;
+        setNeedleCents(currentCentsRef.current);
+
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
@@ -252,9 +302,25 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
       ? INSTRUMENT_PRESETS[preset].notes
       : QUICK_REFERENCE_NOTES;
 
-  const cents = reading ? Math.max(-50, Math.min(50, reading.cents)) : 0;
+  const clampedNeedle = Math.max(-50, Math.min(50, needleCents));
+  const angleDeg = (clampedNeedle / 50) * 68; // -68° a +68°
   const inTune = reading ? Math.abs(reading.cents) <= 5 : false;
-  const needlePercent = ((cents + 50) / 100) * 100;
+  const statusLabel = !reading
+    ? listening
+      ? 'ESCUCHANDO'
+      : 'EN REPOSO'
+    : inTune
+      ? 'AFINADO'
+      : reading.cents < 0
+        ? 'BAJO'
+        : 'ALTO';
+  const statusColor = !reading
+    ? palette.muted
+    : inTune
+      ? palette.inTune
+      : palette.warn;
+
+  const ticks = [-50, -35, -20, -10, -5, 0, 5, 10, 20, 35, 50];
 
   return (
     <section
@@ -281,7 +347,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Afinador Universal</h2>
           <p style={{ margin: '2px 0 0', fontSize: '12px', color: palette.muted }}>
-            Modo cromático · Cualquier instrumento
+            Respuesta rápida · {preset === 'bass' ? 'Buffer 4096 (graves)' : 'Buffer 2048 (baja latencia)'}
           </p>
         </div>
 
@@ -404,20 +470,96 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
       <div
         style={{
           backgroundColor: palette.surface,
-          border: `1px solid ${palette.cardBorder}`,
+          border: `1.5px solid ${inTune ? palette.inTune : palette.cardBorder}`,
           borderRadius: '14px',
-          padding: '20px',
+          padding: '16px 18px',
           textAlign: 'center',
           display: 'flex',
           flexDirection: 'column',
-          gap: '10px',
+          gap: '8px',
+          boxShadow: inTune ? `0 0 0 3px ${palette.inTune}22` : 'none',
+          transition: 'border-color 140ms ease, box-shadow 140ms ease',
         }}
       >
-        <div style={{ fontSize: '48px', fontWeight: 800, lineHeight: 1 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.08em',
+          }}
+        >
+          <span style={{ color: statusColor }}>{statusLabel}</span>
+          <span style={{ color: palette.muted }}>
+            {reading
+              ? `${reading.frequency.toFixed(1)} Hz · ${reading.cents >= 0 ? '+' : ''}${reading.cents.toFixed(0)}c`
+              : 'Toca una nota o cuerda cerca del micrófono'}
+          </span>
+        </div>
+
+        <svg
+          viewBox="0 0 320 148"
+          style={{ width: '100%', maxWidth: '380px', height: 'auto', margin: '0 auto' }}
+          aria-hidden="true"
+        >
+          <path
+            d="M 28 132 A 132 132 0 0 1 292 132"
+            fill="none"
+            stroke={palette.meterBg}
+            strokeWidth="10"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 146 14 A 132 132 0 0 1 174 14"
+            fill="none"
+            stroke={palette.inTune}
+            strokeWidth="10"
+            strokeLinecap="round"
+          />
+
+          {ticks.map((t) => {
+            const rad = ((t / 50) * 68 - 90) * (Math.PI / 180);
+            const innerR = Math.abs(t) <= 5 ? 104 : t % 20 === 0 || t === 0 ? 108 : 115;
+            const outerR = 124;
+            const x1 = 160 + Math.cos(rad) * innerR;
+            const y1 = 132 + Math.sin(rad) * innerR;
+            const x2 = 160 + Math.cos(rad) * outerR;
+            const y2 = 132 + Math.sin(rad) * outerR;
+            return (
+              <line
+                key={t}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={t === 0 ? palette.inTune : palette.muted}
+                strokeWidth={t === 0 ? 3 : 1.6}
+                opacity={t === 0 ? 1 : 0.65}
+              />
+            );
+          })}
+
+          <g transform={`translate(160, 132) rotate(${angleDeg})`}>
+            <line
+              x1={0}
+              y1={8}
+              x2={0}
+              y2={-114}
+              stroke={inTune ? palette.inTune : palette.needle}
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+            <circle cx={0} cy={0} r={8} fill={inTune ? palette.inTune : palette.needle} />
+          </g>
+        </svg>
+
+        <div style={{ fontSize: '46px', fontWeight: 800, lineHeight: 1, marginTop: '-14px' }}>
           {reading ? (
             <>
               <span style={{ color: inTune ? palette.inTune : palette.text }}>{reading.note}</span>
-              <span style={{ fontSize: '22px', color: palette.muted, marginLeft: '4px' }}>
+              <span style={{ fontSize: '21px', color: palette.muted, marginLeft: '4px' }}>
                 {reading.octave}
               </span>
             </>
@@ -426,44 +568,22 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
           )}
         </div>
 
-        <div style={{ fontSize: '12px', color: palette.muted }}>
-          {reading
-            ? `${reading.frequency.toFixed(1)} Hz · ${reading.cents >= 0 ? '+' : ''}${reading.cents.toFixed(0)} cents`
-            : 'Toca una nota o cuerda cerca del micrófono'}
-        </div>
-
         <div
           style={{
-            position: 'relative',
-            height: '12px',
+            height: '5px',
             width: '100%',
             borderRadius: '999px',
             backgroundColor: palette.meterBg,
             overflow: 'hidden',
+            marginTop: '4px',
           }}
         >
           <div
             style={{
-              position: 'absolute',
-              insetBlock: 0,
-              left: '50%',
-              width: '2px',
-              transform: 'translateX(-50%)',
-              backgroundColor: palette.inTune,
-              opacity: 0.75,
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              width: '12px',
-              height: '12px',
-              borderRadius: '999px',
-              transform: 'translateX(-50%)',
-              left: `${needlePercent}%`,
+              height: '100%',
+              width: `${Math.round(signalLevel * 100)}%`,
               backgroundColor: inTune ? palette.inTune : palette.needle,
-              transition: 'left 75ms linear',
+              transition: 'width 70ms linear',
             }}
           />
         </div>

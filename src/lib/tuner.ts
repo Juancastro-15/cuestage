@@ -33,56 +33,78 @@ export function frequencyToNote(freq: number, a4 = 440): TunerReading | null {
 export function detectPitchAutocorrelation(
   buffer: Float32Array,
   sampleRate: number,
-  a4 = 440
+  a4 = 440,
+  options?: { minRms?: number; minFreq?: number; maxFreq?: number }
 ): TunerReading | null {
-  let rms = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    rms += buffer[i] * buffer[i];
+  const minRms = options?.minRms ?? 0.006;
+  const minFreq = options?.minFreq ?? 35;   // ~C#1 (cubre bajo 4 cuerdas)
+  const maxFreq = options?.maxFreq ?? 1600; // cubre armónicos y violín
+
+  const n = buffer.length;
+  if (n < 64) return null;
+
+  let rmsSq = 0;
+  for (let i = 0; i < n; i++) {
+    const s = buffer[i];
+    rmsSq += s * s;
   }
-  rms = Math.sqrt(rms / buffer.length);
-  if (rms < 0.012) return null; // umbral de ruido de escenario
+  const rms = Math.sqrt(rmsSq / n);
+  if (!Number.isFinite(rms) || rms < minRms) return null;
 
-  // Recortar bordes por debajo del umbral para mejorar precisión
-  let start = 0;
-  let end = buffer.length - 1;
-  const threshold = 0.2;
-  while (start < buffer.length / 2 && Math.abs(buffer[start]) < threshold) start++;
-  while (end > buffer.length / 2 && Math.abs(buffer[end]) < threshold) end--;
+  // Quitar DC offset para evitar sesgo en la autocorrelación
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += buffer[i];
+  mean /= n;
 
-  const slice = buffer.slice(start, end);
-  const size = slice.length;
-  if (size < 32) return null;
+  const centered = new Float32Array(n);
+  for (let i = 0; i < n; i++) centered[i] = buffer[i] - mean;
 
-  const correlations = new Float32Array(size);
-  for (let lag = 0; lag < size; lag++) {
+  const minLag = Math.max(2, Math.floor(sampleRate / maxFreq));
+  const maxLag = Math.min(n - 2, Math.floor(sampleRate / minFreq));
+  if (maxLag <= minLag) return null;
+
+  const correlations = new Float32Array(maxLag + 1);
+  let energy0 = 0;
+  for (let i = 0; i < n; i++) energy0 += centered[i] * centered[i];
+  if (energy0 <= 1e-9) return null;
+
+  for (let lag = minLag; lag <= maxLag; lag++) {
     let sum = 0;
-    for (let i = 0; i < size - lag; i++) {
-      sum += slice[i] * slice[i + lag];
+    let energyLag = 0;
+    const limit = n - lag;
+    for (let i = 0; i < limit; i++) {
+      const a = centered[i];
+      const b = centered[i + lag];
+      sum += a * b;
+      energyLag += a * a + b * b;
     }
-    correlations[lag] = sum;
+    correlations[lag] = energyLag > 0 ? (2 * sum) / energyLag : 0;
   }
 
-  // Buscar el primer valle y luego el pico máximo
-  let dip = 0;
-  while (dip < size - 1 && correlations[dip] > correlations[dip + 1]) dip++;
+  // Buscar el primer valle y luego el pico más alto normalizado
+  let lag = minLag;
+  while (lag < maxLag && correlations[lag] > correlations[lag + 1]) {
+    lag++;
+  }
 
-  let maxVal = -1;
   let bestLag = -1;
-  for (let lag = dip; lag < size; lag++) {
-    if (correlations[lag] > maxVal) {
-      maxVal = correlations[lag];
-      bestLag = lag;
+  let maxVal = 0.45; // confianza mínima para evitar ruido
+  for (let i = lag; i <= maxLag; i++) {
+    if (correlations[i] > maxVal) {
+      maxVal = correlations[i];
+      bestLag = i;
     }
   }
 
-  if (bestLag <= 0 || maxVal <= 0) return null;
+  if (bestLag <= minLag || bestLag >= maxLag) return null;
 
-  // Interpolación parabólica para afinar sub-muestra
-  const prev = correlations[bestLag - 1] ?? maxVal;
-  const next = correlations[bestLag + 1] ?? maxVal;
-  const denom = prev - 2 * maxVal + next;
+  // Interpolación parabólica sub-muestra
+  const prev = correlations[bestLag - 1];
+  const curr = correlations[bestLag];
+  const next = correlations[bestLag + 1];
+  const denom = prev - 2 * curr + next;
   const shift = denom !== 0 ? (0.5 * (prev - next)) / denom : 0;
-  const refinedLag = bestLag + shift;
+  const refinedLag = bestLag + Math.max(-1, Math.min(1, shift));
 
   const freq = sampleRate / refinedLag;
   return frequencyToNote(freq, a4);
