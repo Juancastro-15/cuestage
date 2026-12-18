@@ -20,6 +20,9 @@ interface SettingsModalProps {
   onUpdate: <K extends keyof CueStageSettings>(key: K, value: CueStageSettings[K]) => void;
   onReset: () => void;
   onLogout: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 export function SettingsModal({
@@ -32,12 +35,25 @@ export function SettingsModal({
   onUpdate,
   onReset,
   onLogout,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
 }: SettingsModalProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const [updatingApp, setUpdatingApp] = useState(false);
   const [updateStatus, setUpdateStatus] = useState('');
+
+  const isControlled = typeof controlledOpen === 'boolean';
+  const isOpen = isControlled ? controlledOpen : internalOpen;
+
+  function setOpen(nextOpen: boolean) {
+    if (!isControlled) {
+      setInternalOpen(nextOpen);
+    }
+    onOpenChange?.(nextOpen);
+  }
 
   const isDark = theme === 'dark';
 
@@ -55,13 +71,14 @@ export function SettingsModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   async function handleForceUpdate() {
     setUpdatingApp(true);
@@ -88,7 +105,7 @@ export function SettingsModal({
   const text = isDark ? '#f8fafc' : '#0f172a';
   const muted = isDark ? '#94a3b8' : '#64748b';
 
-  const modalContent = open ? (
+  const modalContent = isOpen ? (
     <div
       role="dialog"
       aria-modal="true"
@@ -394,23 +411,25 @@ export function SettingsModal({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        style={{
-          backgroundColor: cardBg,
-          color: text,
-          border: `1px solid ${border}`,
-          padding: '10px 14px',
-          borderRadius: '9px',
-          cursor: 'pointer',
-          fontWeight: 700,
-          fontSize: '13px',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        Ajustes
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          style={{
+            backgroundColor: cardBg,
+            color: text,
+            border: `1px solid ${border}`,
+            padding: '10px 14px',
+            borderRadius: '9px',
+            cursor: 'pointer',
+            fontWeight: 700,
+            fontSize: '13px',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          Ajustes
+        </button>
+      )}
       {mounted && modalContent ? createPortal(modalContent, document.body) : null}
     </>
   );

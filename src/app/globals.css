@@ -1,13 +1,28 @@
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+:root,
+:root[data-theme='dark'] {
+  --bg-page: #090d16;
+  --bg-rail: #0d1322;
+  --text-primary: #f8fafc;
+}
+
+:root[data-theme='light'] {
+  --bg-page: #f4f6fa;
+  --bg-rail: #ffffff;
+  --text-primary: #0f172a;
 }
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background-color: #090c10;
-  color: #f3f6fa;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 

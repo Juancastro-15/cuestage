@@ -44,6 +44,7 @@ interface ChordProRendererProps {
   stageMode?: boolean;
   fontSizePx?: number;
   theme?: RendererTheme;
+  chordColor?: string;
 }
 
 function useResolvedRendererTheme(
@@ -72,13 +73,14 @@ export function ChordProRenderer({
   stageMode = false,
   fontSizePx = 20,
   theme,
+  chordColor,
 }: ChordProRendererProps) {
   const resolvedTheme = useResolvedRendererTheme(theme, stageMode);
   const isDark = resolvedTheme === 'dark';
 
   const lines = useMemo(() => chordpro.split(/\r?\n/), [chordpro]);
 
-  const chordColor = isDark ? '#fde047' : '#1d4ed8';
+  const resolvedChordColor = chordColor ?? (isDark ? '#fde047' : '#1d4ed8');
   const lyricColor = isDark ? '#ffffff' : '#0f172a';
 
   return (
@@ -112,7 +114,7 @@ export function ChordProRenderer({
                 style={{
                   display: 'inline-flex',
                   flexDirection: 'column',
-                  marginRight: '4px',
+                  marginRight: '8px',
                 }}
               >
                 <span
@@ -125,7 +127,8 @@ export function ChordProRenderer({
                       ? `${Math.round(fontSizePx * 1.05)}px`
                       : `${Math.round(fontSizePx * 0.92)}px`,
                     fontWeight: 800,
-                    color: seg.chord ? chordColor : 'transparent',
+                    color: seg.chord ? resolvedChordColor : 'transparent',
+                    paddingRight: '8px',
                     userSelect: 'none',
                   }}
                 >

@@ -16,6 +16,16 @@ const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb'
 
 type UserRole = 'director' | 'musico';
 type AuthMode = 'login' | 'register';
+type NavSection = 'inicio' | 'eventos' | 'canciones' | 'grupos';
+type EventStatus = 'programado' | 'en_vivo' | 'finalizado';
+
+interface EventMeta {
+  time: string;
+  location: string;
+  status: EventStatus;
+  reminders: string[];
+  rehearsals: string[];
+}
 
 interface SessionUser {
   id: string;
@@ -77,12 +87,23 @@ interface SongRecord {
   source_global_song_id?: string | null;
 }
 
+const EVENT_META_STORAGE_KEY = 'cuestage:event_meta:v1';
+
+const DEFAULT_EVENT_META: EventMeta = {
+  time: '08:00',
+  location: 'Iglesia',
+  status: 'programado',
+  reminders: [],
+  rehearsals: [],
+};
+
 function getThemePalette(theme: ResolvedTheme) {
   const isDark = theme === 'dark';
 
   return {
     isDark,
     pageBg: isDark ? '#090d16' : '#f4f6fa',
+    railBg: isDark ? '#0d1322' : '#ffffff',
     loginBg: isDark
       ? 'radial-gradient(circle at top, rgba(99, 102, 241, 0.18), transparent 60%), #090d16'
       : 'radial-gradient(circle at top, rgba(79, 70, 229, 0.08), transparent 60%), #f1f5f9',
@@ -97,6 +118,8 @@ function getThemePalette(theme: ResolvedTheme) {
         ? '0 10px 30px rgba(0, 0, 0, 0.35)'
         : '0 4px 20px rgba(15, 23, 42, 0.04)',
     } as React.CSSProperties,
+    heroBannerBg: isDark ? '#132136' : '#e0f2fe',
+    heroBannerBorder: isDark ? '#1e3a5f' : '#bae6fd',
     inputStyle: {
       width: '100%',
       minWidth: 0,
@@ -136,6 +159,7 @@ function getThemePalette(theme: ResolvedTheme) {
     keyBadgeBorder: isDark ? '#ca8a04' : '#f59e0b',
     stageBtnBg: isDark ? '#facc15' : '#0f172a',
     stageBtnText: isDark ? '#090d16' : '#facc15',
+    primaryCtaBg: '#2563eb',
     linkColor: isDark ? '#818cf8' : '#4f46e5',
   };
 }
@@ -143,6 +167,9 @@ function getThemePalette(theme: ResolvedTheme) {
 export default function CueStageHomePage() {
   const { settings, resolvedTheme, updateSetting, resetSettings } = useCueStageSettings();
   const palette = useMemo(() => getThemePalette(resolvedTheme), [resolvedTheme]);
+
+  const [activeNav, setActiveNav] = useState<NavSection>('eventos');
+  const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
 
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isReviewer, setIsReviewer] = useState<boolean>(false);
@@ -157,18 +184,22 @@ export default function CueStageHomePage() {
   // Grupos y miembros
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
-  const [showGroupsPanel, setShowGroupsPanel] = useState<boolean>(false);
   const [members, setMembers] = useState<GroupMemberItem[]>([]);
   const [newGroupName, setNewGroupName] = useState<string>('');
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
   const [groupFeedback, setGroupFeedback] = useState<string>('');
 
-  // Setlists y repertorio
+  // Eventos (respaldados en /api/setlists) y repertorio
   const [setlists, setSetlists] = useState<SetlistSummary[]>([]);
   const [selectedSetlistId, setSelectedSetlistId] = useState<string>('');
   const [items, setItems] = useState<SetlistItemView[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [songs, setSongs] = useState<SongRecord[]>([]);
+
+  // Metadata local por evento (hora, lugar, estado, recordatorios, ensayos)
+  const [eventMetaMap, setEventMetaMap] = useState<Record<string, EventMeta>>({});
+  const [newReminderText, setNewReminderText] = useState('');
+  const [newRehearsalText, setNewRehearsalText] = useState('');
 
   const [stageMode, setStageMode] = useState<boolean>(false);
   const [stageForceDark, setStageForceDark] = useState<boolean>(false);
@@ -176,11 +207,13 @@ export default function CueStageHomePage() {
   const [liveKeyOverride, setLiveKeyOverride] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  // Formulario nuevo setlist
+  // Formulario nuevo evento
   const [newSetlistName, setNewSetlistName] = useState('');
   const [newSetlistDate, setNewSetlistDate] = useState('');
+  const [newEventTime, setNewEventTime] = useState('08:00');
+  const [newEventLocation, setNewEventLocation] = useState('Iglesia');
 
-  // Formulario agregar canción al setlist
+  // Formulario agregar canción al setlist del evento
   const [songToAddId, setSongToAddId] = useState('');
   const [targetKeyInput, setTargetKeyInput] = useState('');
   const [bpmOverrideInput, setBpmOverrideInput] = useState('');
@@ -197,6 +230,25 @@ export default function CueStageHomePage() {
   const [showNewSongForm, setShowNewSongForm] = useState(false);
   const [showSongPreview, setShowSongPreview] = useState(settings.showSongPreviewByDefault);
   const chordTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(EVENT_META_STORAGE_KEY);
+      if (raw) {
+        setEventMetaMap(JSON.parse(raw) as Record<string, EventMeta>);
+      }
+    } catch {
+      // Ignorar errores de lectura
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(EVENT_META_STORAGE_KEY, JSON.stringify(eventMetaMap));
+    } catch {
+      // Ignorar errores de escritura
+    }
+  }, [eventMetaMap]);
 
   useEffect(() => {
     setShowSongPreview(settings.showSongPreviewByDefault);
@@ -225,7 +277,7 @@ export default function CueStageHomePage() {
         }
         sentinel = lock;
       } catch {
-        // Ignorar si el navegador o el estado actual no permiten Wake Lock
+        // Ignorar si el navegador no permite Wake Lock
       }
     };
 
@@ -255,6 +307,27 @@ export default function CueStageHomePage() {
     () => groups.find((g) => g.id === selectedGroupId) ?? null,
     [groups, selectedGroupId]
   );
+
+  const activeEvent = useMemo(
+    () => setlists.find((sl) => sl.id === selectedSetlistId) ?? null,
+    [setlists, selectedSetlistId]
+  );
+
+  const activeEventMeta: EventMeta = activeEvent
+    ? { ...DEFAULT_EVENT_META, ...(eventMetaMap[activeEvent.id] ?? {}) }
+    : DEFAULT_EVENT_META;
+
+  function updateActiveEventMeta(patch: Partial<EventMeta>) {
+    if (!activeEvent) return;
+    setEventMetaMap((prev) => ({
+      ...prev,
+      [activeEvent.id]: {
+        ...DEFAULT_EVENT_META,
+        ...(prev[activeEvent.id] ?? {}),
+        ...patch,
+      },
+    }));
+  }
 
   const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
   const isDirector = effectiveRole === 'director';
@@ -347,6 +420,7 @@ export default function CueStageHomePage() {
     setSelectedIndex(0);
     setLiveKeyOverride(null);
     setGroupFeedback('');
+    setEventSubView('overview');
     await Promise.all([loadGroupContent(groupId), loadGroupMembers(groupId)]);
   }
 
@@ -552,7 +626,7 @@ export default function CueStageHomePage() {
 
   const displayedKey = activeItem ? liveKeyOverride || activeItem.effective_key : 'C';
 
-  async function handleCreateSetlist(e: React.FormEvent) {
+  async function handleCreateEvent(e: React.FormEvent) {
     e.preventDefault();
     if (!newSetlistName.trim() || !isDirector || !selectedGroupId) return;
 
@@ -568,10 +642,22 @@ export default function CueStageHomePage() {
 
     if (res.ok) {
       const created = await res.json();
+      const createdId = created.setlist.id as string;
+      setEventMetaMap((prev) => ({
+        ...prev,
+        [createdId]: {
+          time: newEventTime || '08:00',
+          location: newEventLocation.trim() || 'Iglesia',
+          status: 'programado',
+          reminders: [],
+          rehearsals: [],
+        },
+      }));
       setNewSetlistName('');
       setNewSetlistDate('');
-      setStatusMessage('Setlist creado');
-      await loadGroupContent(selectedGroupId, created.setlist.id);
+      setEventSubView('overview');
+      setStatusMessage('Evento creado');
+      await loadGroupContent(selectedGroupId, createdId);
     }
   }
 
@@ -594,7 +680,7 @@ export default function CueStageHomePage() {
       setTargetKeyInput('');
       setBpmOverrideInput('');
       setCuesInput('');
-      setStatusMessage('Canción agregada al setlist');
+      setStatusMessage('Canción agregada al setlist del evento');
       await Promise.all([
         loadSetlistDetail(selectedSetlistId),
         loadGroupContent(selectedGroupId, selectedSetlistId),
@@ -646,7 +732,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Pantalla de Login / Registro
+  // Login / Registro
   if (!user) {
     const isRegister = authMode === 'register';
 
@@ -667,9 +753,6 @@ export default function CueStageHomePage() {
             maxWidth: '420px',
             ...palette.cardStyle,
             padding: '28px',
-            boxShadow: palette.isDark
-              ? '0 24px 55px rgba(0, 0, 0, 0.55)'
-              : '0 20px 45px rgba(15, 23, 42, 0.08)',
           }}
         >
           <div
@@ -689,13 +772,13 @@ export default function CueStageHomePage() {
             CUESTAGE · LIVE & REHEARSAL
           </div>
 
-          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800, color: palette.textPrimary }}>
+          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800 }}>
             {isRegister ? 'Crear cuenta' : 'Iniciar sesión'}
           </h1>
           <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
             {isRegister
               ? 'Al registrarte obtendrás tu propio grupo como Director y podrás unirte a otros grupos.'
-              : 'Entra con tu correo y contraseña para gestionar o leer setlists.'}
+              : 'Entra con tu correo y contraseña para gestionar eventos y setlists.'}
           </p>
 
           <div
@@ -725,7 +808,6 @@ export default function CueStageHomePage() {
                 cursor: 'pointer',
                 backgroundColor: !isRegister ? palette.segmentedActiveBg : 'transparent',
                 color: !isRegister ? palette.textPrimary : palette.textSecondary,
-                boxShadow: !isRegister ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
               }}
             >
               Iniciar sesión
@@ -745,7 +827,6 @@ export default function CueStageHomePage() {
                 cursor: 'pointer',
                 backgroundColor: isRegister ? palette.segmentedActiveBg : 'transparent',
                 color: isRegister ? palette.textPrimary : palette.textSecondary,
-                boxShadow: isRegister ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
               }}
             >
               Crear cuenta
@@ -758,15 +839,7 @@ export default function CueStageHomePage() {
           >
             {isRegister && (
               <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    color: palette.textMuted,
-                    marginBottom: '6px',
-                  }}
-                >
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: palette.textMuted, marginBottom: '6px' }}>
                   Nombre completo
                 </label>
                 <input
@@ -781,15 +854,7 @@ export default function CueStageHomePage() {
             )}
 
             <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  color: palette.textMuted,
-                  marginBottom: '6px',
-                }}
-              >
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: palette.textMuted, marginBottom: '6px' }}>
                 Correo electrónico
               </label>
               <input
@@ -803,15 +868,7 @@ export default function CueStageHomePage() {
             </div>
 
             <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  color: palette.textMuted,
-                  marginBottom: '6px',
-                }}
-              >
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: palette.textMuted, marginBottom: '6px' }}>
                 Contraseña
               </label>
               <input
@@ -826,15 +883,7 @@ export default function CueStageHomePage() {
 
             {!isRegister && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-4px' }}>
-                <Link
-                  href="/forgot-password"
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    color: palette.linkColor,
-                    textDecoration: 'none',
-                  }}
-                >
+                <Link href="/forgot-password" style={{ fontSize: '13px', fontWeight: 600, color: palette.linkColor, textDecoration: 'none' }}>
                   ¿Olvidaste tu contraseña?
                 </Link>
               </div>
@@ -870,13 +919,7 @@ export default function CueStageHomePage() {
                 cursor: loggingIn ? 'not-allowed' : 'pointer',
               }}
             >
-              {loggingIn
-                ? isRegister
-                  ? 'Creando cuenta...'
-                  : 'Entrando...'
-                : isRegister
-                  ? 'Crear mi cuenta'
-                  : 'Entrar a CueStage'}
+              {loggingIn ? 'Procesando...' : isRegister ? 'Crear mi cuenta' : 'Entrar a CueStage'}
             </button>
           </form>
         </div>
@@ -888,6 +931,7 @@ export default function CueStageHomePage() {
   if (stageMode) {
     const isStageDark = stageForceDark || palette.isDark;
     const stageTheme: ResolvedTheme = isStageDark ? 'dark' : 'light';
+    const stageChordColor = isStageDark ? settings.chordColorDark : settings.chordColorLight;
 
     return (
       <main
@@ -914,15 +958,8 @@ export default function CueStageHomePage() {
           }}
         >
           <div>
-            <div
-              style={{
-                fontSize: '12px',
-                color: isStageDark ? '#facc15' : '#b45309',
-                fontWeight: 800,
-                letterSpacing: '0.1em',
-              }}
-            >
-              CUESTAGE · STAGE MODE · {activeGroup ? `${activeGroup.name.toUpperCase()} · ` : ''}
+            <div style={{ fontSize: '12px', color: isStageDark ? '#facc15' : '#b45309', fontWeight: 800, letterSpacing: '0.1em' }}>
+              CUESTAGE · STAGE MODE · {activeEvent ? `${activeEvent.name.toUpperCase()} · ` : ''}
               {effectiveRole.toUpperCase()}
             </div>
             <h1 style={{ margin: '4px 0 0', fontSize: '32px', fontWeight: 800 }}>
@@ -990,15 +1027,7 @@ export default function CueStageHomePage() {
               >
                 A-
               </button>
-              <span
-                className="mono"
-                style={{
-                  fontSize: '15px',
-                  color: isStageDark ? '#d4d4d8' : '#334155',
-                  minWidth: '46px',
-                  textAlign: 'center',
-                }}
-              >
+              <span className="mono" style={{ fontSize: '15px', minWidth: '46px', textAlign: 'center' }}>
                 {fontSize}px
               </span>
               <button
@@ -1023,11 +1052,7 @@ export default function CueStageHomePage() {
               type="button"
               onClick={() => setStageForceDark((v) => !v)}
               style={{
-                backgroundColor: stageForceDark
-                  ? '#facc15'
-                  : isStageDark
-                    ? '#18181b'
-                    : '#f8fafc',
+                backgroundColor: stageForceDark ? '#facc15' : isStageDark ? '#18181b' : '#f8fafc',
                 color: stageForceDark ? '#090d16' : isStageDark ? '#e2e8f0' : '#0f172a',
                 border: isStageDark ? '1px solid #3f3f46' : '1px solid #cbd5e1',
                 borderRadius: '10px',
@@ -1087,10 +1112,11 @@ export default function CueStageHomePage() {
               stageMode={isStageDark}
               theme={stageTheme}
               fontSizePx={fontSize}
+              chordColor={stageChordColor}
             />
           ) : (
             <p style={{ fontSize: '22px', color: isStageDark ? '#a1a1aa' : '#64748b' }}>
-              Selecciona una canción del setlist.
+              Selecciona una canción del setlist del evento.
             </p>
           )}
         </section>
@@ -1157,50 +1183,160 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Vista principal de estudio / ensayo
+  const activeChordColor = palette.isDark ? settings.chordColorDark : settings.chordColorLight;
+
+  const navItems: Array<{ id: NavSection; label: string; short: string }> = [
+    { id: 'inicio', label: 'Inicio', short: 'IN' },
+    { id: 'eventos', label: 'Eventos', short: 'EV' },
+    { id: 'canciones', label: 'Canciones', short: 'CN' },
+    { id: 'grupos', label: 'Grupos', short: 'GR' },
+  ];
+
+  // App principal con Rail Lateral + Eventos / Setlist
   return (
-    <main
+    <div
       style={{
         minHeight: '100vh',
         backgroundColor: palette.pageBg,
         color: palette.textPrimary,
-        padding: '24px',
+        display: 'flex',
+        flexWrap: 'wrap',
       }}
     >
-      <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
-        <header
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '16px',
-            marginBottom: '20px',
-            padding: '16px 20px',
-            ...palette.cardStyle,
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
+      {/* Rail lateral */}
+      <aside
+        style={{
+          width: '220px',
+          flexShrink: 0,
+          backgroundColor: palette.railBg,
+          borderRight: `1px solid ${palette.borderColor}`,
+          padding: '20px 14px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '20px',
+        }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ padding: '0 8px' }}>
+            <div style={{ fontSize: '20px', fontWeight: 800, letterSpacing: '-0.02em' }}>CueStage</div>
+            <div style={{ fontSize: '11px', color: palette.textSecondary, marginTop: '2px' }}>
+              {activeGroup ? activeGroup.name : 'Sin grupo'}
+            </div>
+          </div>
+
+          <nav style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            {navItems.map((item) => {
+              const active = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveNav(item.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    fontWeight: active ? 800 : 600,
+                    fontSize: '14px',
+                    backgroundColor: active ? palette.pillBg : 'transparent',
+                    color: active ? palette.pillText : palette.textMuted,
+                  }}
+                >
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: '11px',
+                      width: '24px',
+                      height: '24px',
+                      borderRadius: '7px',
+                      display: 'grid',
+                      placeItems: 'center',
+                      backgroundColor: active ? palette.railBg : palette.subtleSurface,
+                      border: `1px solid ${palette.borderColor}`,
+                    }}
+                  >
+                    {item.short}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div style={{ borderTop: `1px solid ${palette.borderColor}`, paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <TunerDrawer variant={resolvedTheme} theme={resolvedTheme} />
+            <SettingsModal
+              theme={resolvedTheme}
+              settings={settings}
+              userEmail={user.email}
+              userName={user.name}
+              groupName={activeGroup?.name ?? null}
+              roleLabel={isDirector ? 'Director' : 'Músico'}
+              onUpdate={updateSetting}
+              onReset={resetSettings}
+              onLogout={handleLogout}
+            />
+          </div>
+        </div>
+
+        <div style={{ borderTop: `1px solid ${palette.borderColor}`, paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ padding: '0 6px' }}>
+            <div style={{ fontSize: '13px', fontWeight: 700 }}>{user.name}</div>
+            <div style={{ fontSize: '11px', color: palette.textSecondary }}>
+              {isDirector ? 'Director' : 'Músico'}
+            </div>
+          </div>
+          {isReviewer && <AdminUsersModal theme={resolvedTheme} />}
+          <button
+            type="button"
+            onClick={handleLogout}
+            style={{
+              backgroundColor: palette.subtleSurface,
+              color: palette.textSecondary,
+              border: `1px solid ${palette.borderColor}`,
+              padding: '9px 12px',
+              borderRadius: '9px',
+              cursor: 'pointer',
+              fontWeight: 700,
+              fontSize: '12px',
+            }}
+          >
+            Cerrar sesión
+          </button>
+        </div>
+      </aside>
+
+      {/* Área principal */}
+      <main style={{ flex: 1, minWidth: 0, padding: '24px' }}>
+        <div style={{ maxWidth: '1320px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {/* Header superior limpio */}
+          <header
+            style={{
+              ...palette.cardStyle,
+              padding: '14px 20px',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', color: palette.textPrimary }}>
-                CueStage
-              </h1>
-              <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 800,
-                  letterSpacing: '0.08em',
-                  padding: '3px 9px',
-                  borderRadius: '999px',
-                  backgroundColor: isDirector ? (palette.isDark ? '#292104' : '#fef3c7') : (palette.isDark ? '#082f49' : '#e0f2fe'),
-                  color: isDirector ? (palette.isDark ? '#fde047' : '#92400e') : (palette.isDark ? '#7dd3fc' : '#0369a1'),
-                  border: isDirector ? (palette.isDark ? '1px solid #a16207' : '1px solid #fcd34d') : (palette.isDark ? '1px solid #0369a1' : '1px solid #bae6fd'),
-                }}
-              >
-                {isDirector ? 'DIRECTOR' : 'MÚSICO'}
-              </span>
-              <span style={{ fontSize: '13px', color: palette.textSecondary, fontWeight: 500 }}>
-                {user.name}
+              <span style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>
+                {activeNav === 'inicio' && 'Inicio'}
+                {activeNav === 'eventos' && (
+                  <>
+                    Eventos{activeEvent ? ` > ${activeEvent.name}` : ''}
+                  </>
+                )}
+                {activeNav === 'canciones' && 'Canciones y Biblioteca'}
+                {activeNav === 'grupos' && 'Grupos y roles'}
               </span>
 
               {groups.length > 0 && (
@@ -1241,240 +1377,802 @@ export default function CueStageHomePage() {
                 </span>
               )}
             </div>
-            <p style={{ margin: '4px 0 0', color: palette.textSecondary, fontSize: '13px' }}>
-              Repertorios por grupo, transposición ChordPro en tiempo real y señales de escenario
-            </p>
-          </div>
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
-            {statusMessage && (
-              <span style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>
-                {statusMessage}
-              </span>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {statusMessage && (
+                <span style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>
+                  {statusMessage}
+                </span>
+              )}
 
-            {isReviewer && <AdminUsersModal theme={resolvedTheme} />}
+              {isDirector && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNav('canciones');
+                    setShowNewSongForm((v) => !v);
+                  }}
+                  style={{
+                    backgroundColor: palette.newSongBtnBg,
+                    color: palette.newSongBtnText,
+                    border: `1px solid ${palette.newSongBtnBorder}`,
+                    padding: '9px 14px',
+                    borderRadius: '9px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                  }}
+                >
+                  + Nueva canción
+                </button>
+              )}
 
-            <button
-              type="button"
-              onClick={() => setShowGroupsPanel((v) => !v)}
-              style={{
-                backgroundColor: palette.secondaryBtnBg,
-                color: palette.secondaryBtnText,
-                border: `1px solid ${palette.secondaryBtnBorder}`,
-                padding: '10px 14px',
-                borderRadius: '9px',
-                cursor: 'pointer',
-                fontWeight: 700,
-                fontSize: '13px',
-              }}
-            >
-              {showGroupsPanel ? 'Cerrar grupos' : 'Grupos y roles'}
-            </button>
-
-            {isDirector && (
               <button
                 type="button"
-                onClick={() => setShowNewSongForm((v) => !v)}
+                onClick={openStageMode}
                 style={{
-                  backgroundColor: palette.newSongBtnBg,
-                  color: palette.newSongBtnText,
-                  border: `1px solid ${palette.newSongBtnBorder}`,
-                  padding: '10px 14px',
+                  backgroundColor: palette.stageBtnBg,
+                  color: palette.stageBtnText,
+                  border: 'none',
+                  padding: '9px 16px',
                   borderRadius: '9px',
                   cursor: 'pointer',
-                  fontWeight: 700,
+                  fontWeight: 800,
                   fontSize: '13px',
                 }}
               >
-                {showNewSongForm ? 'Cerrar editor' : '+ Nueva canción'}
+                Iniciar evento
               </button>
-            )}
+            </div>
+          </header>
 
-            {selectedGroupId && (
-              <LibraryModal
-                groupId={selectedGroupId}
-                isDirector={isDirector}
-                setlists={setlists.map((sl) => ({
-                  id: sl.id,
-                  name: sl.name,
-                  service_date: sl.event_date,
-                }))}
-                activeSetlistId={selectedSetlistId || null}
-                theme={resolvedTheme}
-                onAdopted={async ({ addedToSetlist }) => {
-                  setStatusMessage(
-                    addedToSetlist
-                      ? 'Canción copiada al grupo y agregada al setlist'
-                      : 'Canción copiada al repertorio del grupo'
-                  );
-                  await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
-                  if (addedToSetlist && selectedSetlistId) {
-                    await loadSetlistDetail(selectedSetlistId);
-                  }
-                }}
-              />
-            )}
-
-            <TunerDrawer variant={resolvedTheme} theme={resolvedTheme} />
-
-            <SettingsModal
-              theme={resolvedTheme}
-              settings={settings}
-              userEmail={user.email}
-              userName={user.name}
-              groupName={activeGroup?.name ?? null}
-              roleLabel={isDirector ? 'Director' : 'Músico'}
-              onUpdate={updateSetting}
-              onReset={resetSettings}
-              onLogout={handleLogout}
-            />
-
-            <button
-              type="button"
-              onClick={openStageMode}
-              style={{
-                backgroundColor: palette.stageBtnBg,
-                color: palette.stageBtnText,
-                border: 'none',
-                padding: '10px 18px',
-                borderRadius: '9px',
-                cursor: 'pointer',
-                fontWeight: 800,
-                fontSize: '13px',
-              }}
-            >
-              Stage Mode
-            </button>
-          </div>
-        </header>
-
-        {/* Panel de Grupos, Código de Invitación y Roles de Miembros */}
-        {showGroupsPanel && (
-          <section
-            style={{
-              ...palette.cardStyle,
-              padding: '20px',
-              marginBottom: '24px',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-              gap: '20px',
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
-              <form onSubmit={handleCreateGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: palette.isDark ? '#fbbf24' : '#92400e' }}>
-                  Crear nuevo grupo (serás Director)
-                </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    placeholder="Nombre del grupo o banda"
-                    value={newGroupName}
-                    onChange={(e) => setNewGroupName(e.target.value)}
-                    style={{ ...palette.inputStyle, flex: 1 }}
-                  />
+          {/* SECCIÓN: INICIO */}
+          {activeNav === 'inicio' && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '18px' }}>
+              <section style={{ ...palette.cardStyle, padding: '24px', gridColumn: 'span 2' }}>
+                <h2 style={{ margin: '0 0 8px', fontSize: '20px', fontWeight: 800 }}>
+                  Próximo evento: {activeEvent ? activeEvent.name : 'Sin eventos'}
+                </h2>
+                <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
+                  {activeEvent
+                    ? `${activeEvent.event_date ?? 'Sin fecha'} · ${activeEventMeta.time} · ${activeEventMeta.location} · ${items.length} canciones en el setlist`
+                    : 'Crea un evento en la pestaña Eventos para organizar su setlist, recordatorios y ensayos.'}
+                </p>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={openStageMode}
                     style={{
-                      backgroundColor: '#d97706',
+                      backgroundColor: palette.primaryCtaBg,
                       color: '#ffffff',
                       border: 'none',
-                      padding: '9px 14px',
-                      borderRadius: '8px',
+                      padding: '11px 18px',
+                      borderRadius: '10px',
                       fontWeight: 800,
                       cursor: 'pointer',
                     }}
                   >
-                    Crear
+                    Iniciar evento
                   </button>
-                </div>
-              </form>
-
-              <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: palette.isDark ? '#38bdf8' : '#0369a1' }}>
-                  Unirse a un grupo con código (entras como Músico)
-                </div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <input
-                    placeholder="Ej. CUE-A1B2C3"
-                    value={joinCodeInput}
-                    onChange={(e) => setJoinCodeInput(e.target.value)}
-                    style={{ ...palette.inputStyle, flex: 1 }}
-                  />
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={() => {
+                      setActiveNav('eventos');
+                      setEventSubView('setlist');
+                    }}
                     style={{
-                      backgroundColor: '#0284c7',
-                      color: '#ffffff',
-                      border: 'none',
-                      padding: '9px 14px',
-                      borderRadius: '8px',
+                      backgroundColor: palette.subtleSurface,
+                      color: palette.textPrimary,
+                      border: `1px solid ${palette.borderColor}`,
+                      padding: '11px 18px',
+                      borderRadius: '10px',
                       fontWeight: 700,
                       cursor: 'pointer',
                     }}
                   >
-                    Unirme
+                    Ver setlist →
                   </button>
                 </div>
-              </form>
+              </section>
 
-              {groupFeedback && (
-                <div style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>
-                  {groupFeedback}
+              <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 800, color: palette.textSecondary }}>RESUMEN DEL GRUPO</div>
+                <div style={{ fontSize: '28px', fontWeight: 800 }}>{songs.length} canciones</div>
+                <div style={{ fontSize: '13px', color: palette.textSecondary }}>
+                  {setlists.length} eventos · {members.length} miembros
                 </div>
-              )}
+              </section>
             </div>
+          )}
 
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: palette.textPrimary, marginBottom: '10px' }}>
-                Miembros en {activeGroup?.name ?? 'el grupo'}
+          {/* SECCIÓN: EVENTOS (contiene el Setlist) */}
+          {activeNav === 'eventos' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '280px minmax(0, 1fr)', gap: '20px', alignItems: 'start' }}>
+              {/* Lista de eventos */}
+              <aside style={{ ...palette.cardStyle, padding: '18px' }}>
+                <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: 800 }}>Eventos</h2>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                  {setlists.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                      No hay eventos creados aún.
+                    </p>
+                  ) : (
+                    setlists.map((ev) => {
+                      const active = ev.id === selectedSetlistId;
+                      const meta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[ev.id] ?? {}) };
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          onClick={() => {
+                            setEventSubView('overview');
+                            loadSetlistDetail(ev.id);
+                          }}
+                          style={{
+                            textAlign: 'left',
+                            padding: '11px 13px',
+                            borderRadius: '10px',
+                            border: active ? '1.5px solid #2563eb' : `1px solid ${palette.borderColor}`,
+                            backgroundColor: active ? palette.activeSetlistBg : palette.subtleSurface,
+                            color: palette.textPrimary,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700, fontSize: '14px' }}>{ev.name}</div>
+                          <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
+                            {ev.event_date ?? 'Sin fecha'} · {meta.time} · {ev.song_count} canciones
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {isDirector && selectedGroupId && (
+                  <form
+                    onSubmit={handleCreateEvent}
+                    style={{
+                      paddingTop: '14px',
+                      borderTop: `1px solid ${palette.borderColor}`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>Nuevo evento</div>
+                    <input
+                      placeholder="Ej. Domingo"
+                      value={newSetlistName}
+                      onChange={(e) => setNewSetlistName(e.target.value)}
+                      style={palette.inputStyle}
+                    />
+                    <input
+                      type="date"
+                      value={newSetlistDate}
+                      onChange={(e) => setNewSetlistDate(e.target.value)}
+                      style={palette.inputStyle}
+                    />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <input
+                        type="time"
+                        value={newEventTime}
+                        onChange={(e) => setNewEventTime(e.target.value)}
+                        style={palette.inputStyle}
+                      />
+                      <input
+                        placeholder="Lugar"
+                        value={newEventLocation}
+                        onChange={(e) => setNewEventLocation(e.target.value)}
+                        style={palette.inputStyle}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      style={{
+                        backgroundColor: palette.primaryCtaBg,
+                        color: '#ffffff',
+                        border: 'none',
+                        padding: '9px 12px',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                        fontSize: '13px',
+                      }}
+                    >
+                      + Crear evento
+                    </button>
+                  </form>
+                )}
+              </aside>
+
+              {/* Detalle del evento */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
+                {activeEvent ? (
+                  <>
+                    {/* Banner superior del evento */}
+                    <section
+                      style={{
+                        backgroundColor: palette.heroBannerBg,
+                        border: `1px solid ${palette.heroBannerBorder}`,
+                        borderRadius: '18px',
+                        padding: '22px 24px',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-end',
+                        gap: '16px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                          <select
+                            value={activeEventMeta.status}
+                            onChange={(e) => updateActiveEventMeta({ status: e.target.value as EventStatus })}
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              backgroundColor: palette.cardStyle.backgroundColor as string,
+                              color: palette.textPrimary,
+                              border: `1px solid ${palette.borderColor}`,
+                            }}
+                          >
+                            <option value="programado">Programado</option>
+                            <option value="en_vivo">En vivo</option>
+                            <option value="finalizado">Finalizado</option>
+                          </select>
+                        </div>
+
+                        <h1 style={{ margin: '0 0 12px', fontSize: '30px', fontWeight: 800 }}>
+                          {activeEvent.name}
+                        </h1>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                            {activeEvent.event_date ?? 'Sin fecha'}
+                          </span>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                            {activeEventMeta.time}
+                          </span>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                            {activeEventMeta.location}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setEventSubView((v) => (v === 'setlist' ? 'overview' : 'setlist'))}
+                          style={{
+                            backgroundColor: palette.cardStyle.backgroundColor as string,
+                            color: palette.textPrimary,
+                            border: `1px solid ${palette.borderColor}`,
+                            padding: '10px 16px',
+                            borderRadius: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {eventSubView === 'setlist' ? 'Volver al evento' : 'Ver setlist →'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openStageMode}
+                          style={{
+                            backgroundColor: palette.primaryCtaBg,
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '10px 18px',
+                            borderRadius: '10px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Iniciar evento
+                        </button>
+                      </div>
+                    </section>
+
+                    {eventSubView === 'overview' ? (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(260px, 1fr)', gap: '18px', alignItems: 'start' }}>
+                        {/* Setlist del evento */}
+                        <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
+                              Setlist <span style={{ color: palette.textSecondary, fontWeight: 600 }}>{items.length}</span>
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={() => setEventSubView('setlist')}
+                              style={{
+                                backgroundColor: 'transparent',
+                                color: palette.primaryCtaBg,
+                                border: 'none',
+                                fontWeight: 700,
+                                fontSize: '13px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Abrir visor ChordPro →
+                            </button>
+                          </div>
+
+                          {items.length === 0 ? (
+                            <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                              Este evento aún no tiene canciones en su setlist.
+                            </p>
+                          ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              {items.map((item, idx) => (
+                                <button
+                                  key={item.item_id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedIndex(idx);
+                                    setLiveKeyOverride(null);
+                                    setEventSubView('setlist');
+                                  }}
+                                  style={{
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    gap: '12px',
+                                    padding: '12px 14px',
+                                    borderRadius: '12px',
+                                    border: `1px solid ${palette.borderColor}`,
+                                    backgroundColor: palette.subtleSurface,
+                                    color: palette.textPrimary,
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                  }}
+                                >
+                                  <div>
+                                    <div style={{ fontWeight: 700, fontSize: '14px' }}>
+                                      {item.position}. {item.title}
+                                    </div>
+                                    <div style={{ fontSize: '12px', color: palette.textSecondary }}>
+                                      {item.artist ?? 'Artista no especificado'}
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                    <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
+                                      {item.effective_key}
+                                    </span>
+                                    {item.effective_bpm && (
+                                      <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.codeBg, color: palette.codeText, fontWeight: 700, fontSize: '12px' }}>
+                                        {item.effective_bpm} BPM
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {isDirector && selectedSetlistId && (
+                            <form
+                              onSubmit={handleAddSongToSetlist}
+                              style={{
+                                marginTop: '6px',
+                                paddingTop: '14px',
+                                borderTop: `1px solid ${palette.borderColor}`,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '8px',
+                              }}
+                            >
+                              <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
+                                Añadir canción al setlist del evento
+                              </div>
+                              <select
+                                value={songToAddId}
+                                onChange={(e) => setSongToAddId(e.target.value)}
+                                style={palette.inputStyle}
+                                disabled={songs.length === 0}
+                              >
+                                {songs.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.title} (Orig: {s.original_key})
+                                  </option>
+                                ))}
+                              </select>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.5fr auto', gap: '8px' }}>
+                                <input placeholder="Tono" value={targetKeyInput} onChange={(e) => setTargetKeyInput(e.target.value)} style={palette.inputStyle} />
+                                <input type="number" placeholder="BPM" value={bpmOverrideInput} onChange={(e) => setBpmOverrideInput(e.target.value)} style={palette.inputStyle} />
+                                <input placeholder="Cue director" value={cuesInput} onChange={(e) => setCuesInput(e.target.value)} style={palette.inputStyle} />
+                                <button
+                                  type="submit"
+                                  disabled={songs.length === 0}
+                                  style={{
+                                    backgroundColor: '#4f46e5',
+                                    color: '#ffffff',
+                                    border: 'none',
+                                    padding: '0 14px',
+                                    borderRadius: '10px',
+                                    fontWeight: 700,
+                                    cursor: songs.length === 0 ? 'not-allowed' : 'pointer',
+                                  }}
+                                >
+                                  Añadir
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                        </section>
+
+                        {/* Columna derecha: Recordatorios y Ensayos */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                          <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Recordatorios</h3>
+                            {activeEventMeta.reminders.length === 0 ? (
+                              <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                                Aún no hay recordatorios.
+                              </p>
+                            ) : (
+                              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {activeEventMeta.reminders.map((r, i) => (
+                                  <li key={i}>{r}</li>
+                                ))}
+                              </ul>
+                            )}
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <input
+                                placeholder="Nuevo recordatorio..."
+                                value={newReminderText}
+                                onChange={(e) => setNewReminderText(e.target.value)}
+                                style={{ ...palette.inputStyle, padding: '8px 10px', fontSize: '13px' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!newReminderText.trim()) return;
+                                  updateActiveEventMeta({ reminders: [...activeEventMeta.reminders, newReminderText.trim()] });
+                                  setNewReminderText('');
+                                }}
+                                style={{ backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, border: `1px solid ${palette.secondaryBtnBorder}`, borderRadius: '8px', padding: '0 12px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </section>
+
+                          <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Ensayos</h3>
+                            {activeEventMeta.rehearsals.length === 0 ? (
+                              <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                                Aún no hay ensayos programados.
+                              </p>
+                            ) : (
+                              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {activeEventMeta.rehearsals.map((r, i) => (
+                                  <li key={i}>{r}</li>
+                                ))}
+                              </ul>
+                            )}
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <input
+                                placeholder="Ej. Jueves 19:00..."
+                                value={newRehearsalText}
+                                onChange={(e) => setNewRehearsalText(e.target.value)}
+                                style={{ ...palette.inputStyle, padding: '8px 10px', fontSize: '13px' }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!newRehearsalText.trim()) return;
+                                  updateActiveEventMeta({ rehearsals: [...activeEventMeta.rehearsals, newRehearsalText.trim()] });
+                                  setNewRehearsalText('');
+                                }}
+                                style={{ backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, border: `1px solid ${palette.secondaryBtnBorder}`, borderRadius: '8px', padding: '0 12px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </section>
+                        </div>
+                      </div>
+                    ) : (
+                      /* Vista Setlist / ChordPro */
+                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 290px', gap: '18px', alignItems: 'start' }}>
+                        <section style={{ ...palette.cardStyle, padding: '22px' }}>
+                          {activeItem ? (
+                            <>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '12px',
+                                  paddingBottom: '16px',
+                                  marginBottom: '18px',
+                                  borderBottom: `1px solid ${palette.borderColor}`,
+                                }}
+                              >
+                                <div>
+                                  <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800 }}>
+                                    {activeItem.position}. {activeItem.title}
+                                  </h2>
+                                  <div style={{ color: palette.textSecondary, fontSize: '13px', marginTop: '4px' }}>
+                                    {activeItem.artist ?? 'Artista no especificado'} · Original:{' '}
+                                    <strong className="mono">{activeItem.original_key}</strong>
+                                    {activeItem.effective_bpm ? ` · ${activeItem.effective_bpm} BPM` : ''}
+                                    {` · ${activeItem.time_signature}`}
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  {isDirector && selectedGroupId && activeSongRecord && !activeSongRecord.source_global_song_id && (
+                                    <SubmitToLibraryModal
+                                      groupId={selectedGroupId}
+                                      song={activeSongRecord}
+                                      theme={resolvedTheme}
+                                      onSubmitted={() => setStatusMessage('Canción enviada a revisión para la Biblioteca Global')}
+                                    />
+                                  )}
+                                  <span style={{ fontSize: '12px', color: palette.textSecondary, fontWeight: 600 }}>Tono en vivo:</span>
+                                  <select
+                                    value={displayedKey}
+                                    onChange={(e) => setLiveKeyOverride(e.target.value)}
+                                    className="mono"
+                                    style={{
+                                      padding: '8px 12px',
+                                      borderRadius: '8px',
+                                      backgroundColor: palette.keyBadgeBg,
+                                      color: palette.keyBadgeText,
+                                      border: `1px solid ${palette.keyBadgeBorder}`,
+                                      fontWeight: 800,
+                                    }}
+                                  >
+                                    {MUSICAL_KEYS.map((k) => (
+                                      <option key={k} value={k}>
+                                        {k}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+
+                              {activeItem.director_cues && (
+                                <div
+                                  style={{
+                                    backgroundColor: palette.cueBg,
+                                    border: `1px solid ${palette.cueBorder}`,
+                                    color: palette.cueText,
+                                    padding: '12px 16px',
+                                    borderRadius: '10px',
+                                    marginBottom: '20px',
+                                    fontSize: '14px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  Cue del director: {activeItem.director_cues}
+                                </div>
+                              )}
+
+                              <ChordProRenderer
+                                chordpro={displayedChordPro}
+                                theme={resolvedTheme}
+                                fontSizePx={settings.studyFontSize}
+                                chordColor={activeChordColor}
+                              />
+                            </>
+                          ) : (
+                            <div style={{ padding: '36px 12px', textAlign: 'center', color: palette.textSecondary }}>
+                              Añade canciones al setlist de este evento para ver su partitura.
+                            </div>
+                          )}
+                        </section>
+
+                        <aside style={{ ...palette.cardStyle, padding: '18px' }}>
+                          <h3 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: 700 }}>Orden del setlist</h3>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {items.map((item, idx) => {
+                              const isCurrent = idx === selectedIndex;
+                              return (
+                                <button
+                                  key={item.item_id}
+                                  type="button"
+                                  onClick={() => {
+                                    setLiveKeyOverride(null);
+                                    setSelectedIndex(idx);
+                                  }}
+                                  style={{
+                                    textAlign: 'left',
+                                    padding: '10px 12px',
+                                    borderRadius: '10px',
+                                    border: isCurrent ? '1.5px solid #d97706' : `1px solid ${palette.borderColor}`,
+                                    backgroundColor: isCurrent ? palette.activeItemBg : palette.subtleSurface,
+                                    color: palette.textPrimary,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                                    <strong style={{ fontSize: '13px' }}>{item.position}. {item.title}</strong>
+                                    <span className="mono" style={{ color: palette.keyBadgeText, fontWeight: 800 }}>{item.effective_key}</span>
+                                  </div>
+                                  <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
+                                    {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </aside>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <section style={{ ...palette.cardStyle, padding: '32px', textAlign: 'center', color: palette.textSecondary }}>
+                    Crea o selecciona un evento en la columna izquierda.
+                  </section>
+                )}
               </div>
-              {members.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
-                  Sin miembros cargados.
-                </p>
-              ) : (
+            </div>
+          )}
+
+          {/* SECCIÓN: CANCIONES Y BIBLIOTECA */}
+          {activeNav === 'canciones' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {selectedGroupId && (
+                  <LibraryModal
+                    groupId={selectedGroupId}
+                    isDirector={isDirector}
+                    setlists={setlists.map((sl) => ({ id: sl.id, name: sl.name, service_date: sl.event_date }))}
+                    activeSetlistId={selectedSetlistId || null}
+                    theme={resolvedTheme}
+                    onAdopted={async ({ addedToSetlist }) => {
+                      setStatusMessage(
+                        addedToSetlist ? 'Canción copiada al grupo y agregada al evento' : 'Canción copiada al repertorio del grupo'
+                      );
+                      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+                    }}
+                  />
+                )}
+                {isDirector && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewSongForm((v) => !v)}
+                    style={{
+                      backgroundColor: '#4f46e5',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '10px 16px',
+                      borderRadius: '9px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showNewSongForm ? 'Cerrar editor' : '+ Nueva canción ChordPro'}
+                  </button>
+                )}
+              </div>
+
+              {isDirector && showNewSongForm && (
+                <form
+                  onSubmit={handleCreateSong}
+                  style={{
+                    ...palette.cardStyle,
+                    padding: '18px',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                    gap: '12px',
+                  }}
+                >
+                  <input placeholder="Título de la canción *" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required style={palette.inputStyle} />
+                  <input placeholder="Artista / Banda" value={newArtist} onChange={(e) => setNewArtist(e.target.value)} style={palette.inputStyle} />
+                  <select value={newOriginalKey} onChange={(e) => setNewOriginalKey(e.target.value)} style={palette.inputStyle}>
+                    {MUSICAL_KEYS.map((k) => (
+                      <option key={k} value={k}>Tono original: {k}</option>
+                    ))}
+                  </select>
+                  <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
+                  <ChordEditorToolbar textareaRef={chordTextareaRef} value={newChordPro} onChange={setNewChordPro} originalKey={newOriginalKey} />
+                  <textarea
+                    ref={chordTextareaRef}
+                    value={newChordPro}
+                    onChange={(e) => setNewChordPro(e.target.value)}
+                    rows={4}
+                    required
+                    style={{ ...palette.inputStyle, gridColumn: '1 / -1' }}
+                  />
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                    <button type="submit" style={{ backgroundColor: '#4f46e5', color: '#ffffff', border: 'none', padding: '10px 16px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                      Guardar en repertorio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSongPreview((v) => !v)}
+                      style={{ backgroundColor: palette.subtleSurface, color: palette.textMuted, border: `1px solid ${palette.secondaryBtnBorder}`, padding: '9px 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
+                    </button>
+                  </div>
+                  {showSongPreview && (
+                    <div style={{ gridColumn: '1 / -1', padding: '14px 16px', borderRadius: '12px', backgroundColor: palette.subtleSurface, border: `1px solid ${palette.borderColor}` }}>
+                      <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} chordColor={activeChordColor} />
+                    </div>
+                  )}
+                </form>
+              )}
+
+              <section style={{ ...palette.cardStyle, padding: '20px' }}>
+                <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 800 }}>
+                  Repertorio del grupo ({songs.length})
+                </h2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '10px' }}>
+                  {songs.map((s) => (
+                    <div key={s.id} style={{ padding: '12px 14px', borderRadius: '12px', border: `1px solid ${palette.borderColor}`, backgroundColor: palette.subtleSurface }}>
+                      <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
+                        {s.artist ?? 'Sin artista'} · Tono {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* SECCIÓN: GRUPOS Y ROLES */}
+          {activeNav === 'grupos' && (
+            <section
+              style={{
+                ...palette.cardStyle,
+                padding: '20px',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gap: '20px',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <form onSubmit={handleCreateGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700 }}>Crear nuevo grupo (serás Director)</div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input placeholder="Nombre del grupo o banda" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} style={{ ...palette.inputStyle, flex: 1 }} />
+                    <button type="submit" style={{ backgroundColor: '#d97706', color: '#ffffff', border: 'none', padding: '9px 14px', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}>
+                      Crear
+                    </button>
+                  </div>
+                </form>
+
+                <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700 }}>Unirse a un grupo con código (entras como Músico)</div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input placeholder="Ej. CUE-A1B2C3" value={joinCodeInput} onChange={(e) => setJoinCodeInput(e.target.value)} style={{ ...palette.inputStyle, flex: 1 }} />
+                    <button type="submit" style={{ backgroundColor: '#0284c7', color: '#ffffff', border: 'none', padding: '9px 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                      Unirme
+                    </button>
+                  </div>
+                </form>
+
+                {groupFeedback && <div style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>{groupFeedback}</div>}
+              </div>
+
+              <div>
+                <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '10px' }}>
+                  Miembros en {activeGroup?.name ?? 'el grupo'}
+                </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {members.map((m) => {
                     const nextRole: UserRole = m.role === 'director' ? 'musico' : 'director';
                     return (
-                      <div
-                        key={m.user_id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '10px',
-                          padding: '9px 12px',
-                          borderRadius: '10px',
-                          backgroundColor: palette.subtleSurface,
-                          border: `1px solid ${palette.borderColor}`,
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 700, color: palette.textPrimary }}>{m.name}</div>
+                      <div key={m.user_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '9px 12px', borderRadius: '10px', backgroundColor: palette.subtleSurface, border: `1px solid ${palette.borderColor}` }}>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 700 }}>{m.name}</div>
                           <div style={{ fontSize: '11px', color: palette.textSecondary }}>
                             {m.email} · <strong>{m.role === 'director' ? 'Director' : 'Músico'}</strong>
                           </div>
                         </div>
-
                         {isDirector && (
                           <button
                             type="button"
                             onClick={() => handleChangeMemberRole(m.user_id, nextRole)}
-                            style={{
-                              padding: '6px 10px',
-                              borderRadius: '7px',
-                              border: `1px solid ${palette.secondaryBtnBorder}`,
-                              backgroundColor: palette.secondaryBtnBg,
-                              color: m.role === 'director'
-                                ? (palette.isDark ? '#38bdf8' : '#0369a1')
-                                : (palette.isDark ? '#fbbf24' : '#92400e'),
-                              fontSize: '12px',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              flexShrink: 0,
-                            }}
+                            style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
                           >
                             {m.role === 'director' ? 'Pasar a Músico' : 'Hacer Director'}
                           </button>
@@ -1483,478 +2181,11 @@ export default function CueStageHomePage() {
                     );
                   })}
                 </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {isDirector && showNewSongForm && (
-          <form
-            onSubmit={handleCreateSong}
-            style={{
-              ...palette.cardStyle,
-              padding: '18px',
-              marginBottom: '24px',
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '12px',
-            }}
-          >
-            <input
-              placeholder="Título de la canción *"
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              required
-              style={palette.inputStyle}
-            />
-            <input
-              placeholder="Artista / Banda"
-              value={newArtist}
-              onChange={(e) => setNewArtist(e.target.value)}
-              style={palette.inputStyle}
-            />
-            <select
-              value={newOriginalKey}
-              onChange={(e) => setNewOriginalKey(e.target.value)}
-              style={palette.inputStyle}
-            >
-              {MUSICAL_KEYS.map((k) => (
-                <option key={k} value={k}>Tono original: {k}</option>
-              ))}
-            </select>
-            <input
-              type="number"
-              placeholder="BPM"
-              value={newBpm}
-              onChange={(e) => setNewBpm(e.target.value)}
-              style={palette.inputStyle}
-            />
-
-            <ChordEditorToolbar
-              textareaRef={chordTextareaRef}
-              value={newChordPro}
-              onChange={setNewChordPro}
-              originalKey={newOriginalKey}
-            />
-
-            <textarea
-              ref={chordTextareaRef}
-              placeholder="Letra con acordes en formato ChordPro, ej: [G]Aquí estamos [Em7]hoy"
-              value={newChordPro}
-              onChange={(e) => setNewChordPro(e.target.value)}
-              rows={4}
-              required
-              style={{
-                ...palette.inputStyle,
-                gridColumn: '1 / -1',
-              }}
-            />
-
-            <div
-              style={{
-                gridColumn: '1 / -1',
-                display: 'flex',
-                flexWrap: 'wrap',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '10px',
-              }}
-            >
-              <button
-                type="submit"
-                style={{
-                  backgroundColor: '#4f46e5',
-                  color: '#ffffff',
-                  border: 'none',
-                  padding: '10px 16px',
-                  borderRadius: '8px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                Guardar en repertorio
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowSongPreview((v) => !v)}
-                style={{
-                  backgroundColor: palette.subtleSurface,
-                  color: palette.textMuted,
-                  border: `1px solid ${palette.secondaryBtnBorder}`,
-                  padding: '9px 14px',
-                  borderRadius: '8px',
-                  fontWeight: 700,
-                  fontSize: '13px',
-                  cursor: 'pointer',
-                }}
-              >
-                {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
-              </button>
-            </div>
-
-            {showSongPreview && (
-              <div
-                style={{
-                  gridColumn: '1 / -1',
-                  padding: '14px 16px',
-                  borderRadius: '12px',
-                  backgroundColor: palette.subtleSurface,
-                  border: `1px solid ${palette.borderColor}`,
-                }}
-              >
-                <div style={{ fontSize: '11px', fontWeight: 800, color: palette.textSecondary, marginBottom: '8px' }}>
-                  VISTA PREVIA EN VIVO
-                </div>
-                <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} />
               </div>
-            )}
-          </form>
-        )}
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
-            gap: '20px',
-            alignItems: 'start',
-          }}
-        >
-          {/* Columna 1: Setlists */}
-          <aside
-            style={{
-              ...palette.cardStyle,
-              padding: '18px',
-              minWidth: 0,
-            }}
-          >
-            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: palette.textPrimary }}>
-              Setlists
-            </h2>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-              {setlists.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
-                  No hay setlists creados aún en este grupo.
-                </p>
-              ) : (
-                setlists.map((sl) => {
-                  const active = sl.id === selectedSetlistId;
-                  return (
-                    <button
-                      key={sl.id}
-                      type="button"
-                      onClick={() => loadSetlistDetail(sl.id)}
-                      style={{
-                        textAlign: 'left',
-                        padding: '11px 13px',
-                        borderRadius: '10px',
-                        border: active ? '1.5px solid #4f46e5' : `1px solid ${palette.borderColor}`,
-                        backgroundColor: active ? palette.activeSetlistBg : palette.subtleSurface,
-                        color: palette.textPrimary,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, fontSize: '14px' }}>{sl.name}</div>
-                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
-                        {sl.event_date ?? 'Sin fecha'} · {sl.song_count} canciones
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {isDirector && selectedGroupId && (
-              <form
-                onSubmit={handleCreateSetlist}
-                style={{
-                  paddingTop: '14px',
-                  borderTop: `1px solid ${palette.borderColor}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
-              >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
-                  Nuevo setlist
-                </div>
-                <input
-                  placeholder="Ej. Servicio Domingo AM"
-                  value={newSetlistName}
-                  onChange={(e) => setNewSetlistName(e.target.value)}
-                  style={palette.inputStyle}
-                />
-                <input
-                  type="date"
-                  value={newSetlistDate}
-                  onChange={(e) => setNewSetlistDate(e.target.value)}
-                  style={palette.inputStyle}
-                />
-                <button
-                  type="submit"
-                  style={{
-                    backgroundColor: palette.isDark ? '#4f46e5' : '#0f172a',
-                    color: '#ffffff',
-                    border: 'none',
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                  }}
-                >
-                  + Crear setlist
-                </button>
-              </form>
-            )}
-          </aside>
-
-          {/* Columna 2: Visor principal ChordPro */}
-          <section
-            style={{
-              ...palette.cardStyle,
-              padding: '22px',
-              minWidth: 0,
-            }}
-          >
-            {activeItem ? (
-              <>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '12px',
-                    paddingBottom: '16px',
-                    marginBottom: '18px',
-                    borderBottom: `1px solid ${palette.borderColor}`,
-                  }}
-                >
-                  <div>
-                    <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: palette.textPrimary }}>
-                      {activeItem.position}. {activeItem.title}
-                    </h2>
-                    <div style={{ color: palette.textSecondary, fontSize: '13px', marginTop: '4px' }}>
-                      {activeItem.artist ?? 'Artista no especificado'} · Original:{' '}
-                      <strong className="mono" style={{ color: palette.textPrimary }}>{activeItem.original_key}</strong>
-                      {activeItem.effective_bpm ? ` · ${activeItem.effective_bpm} BPM` : ''}
-                      {` · ${activeItem.time_signature}`}
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    {isDirector &&
-                      selectedGroupId &&
-                      activeSongRecord &&
-                      !activeSongRecord.source_global_song_id && (
-                        <SubmitToLibraryModal
-                          groupId={selectedGroupId}
-                          song={activeSongRecord}
-                          theme={resolvedTheme}
-                          onSubmitted={async () => {
-                            setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
-                          }}
-                        />
-                      )}
-
-                    <span style={{ fontSize: '12px', color: palette.textSecondary, fontWeight: 600 }}>
-                      Tono en vivo:
-                    </span>
-                    <select
-                      value={displayedKey}
-                      onChange={(e) => setLiveKeyOverride(e.target.value)}
-                      className="mono"
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: '8px',
-                        backgroundColor: palette.keyBadgeBg,
-                        color: palette.keyBadgeText,
-                        border: `1px solid ${palette.keyBadgeBorder}`,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {MUSICAL_KEYS.map((k) => (
-                        <option key={k} value={k}>
-                          {k}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {activeItem.director_cues && (
-                  <div
-                    style={{
-                      backgroundColor: palette.cueBg,
-                      border: `1px solid ${palette.cueBorder}`,
-                      color: palette.cueText,
-                      padding: '12px 16px',
-                      borderRadius: '10px',
-                      marginBottom: '20px',
-                      fontSize: '14px',
-                      fontWeight: 700,
-                    }}
-                  >
-                    Cue del director: {activeItem.director_cues}
-                  </div>
-                )}
-
-                <ChordProRenderer
-                  chordpro={displayedChordPro}
-                  theme={resolvedTheme}
-                  fontSizePx={settings.studyFontSize}
-                />
-              </>
-            ) : (
-              <div style={{ padding: '36px 12px', textAlign: 'center', color: palette.textSecondary }}>
-                Selecciona un setlist y agrega canciones para ver su partitura en ChordPro.
-              </div>
-            )}
-          </section>
-
-          {/* Columna 3: Orden del setlist y agregar canción */}
-          <aside
-            style={{
-              ...palette.cardStyle,
-              padding: '18px',
-              minWidth: 0,
-            }}
-          >
-            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: palette.textPrimary }}>
-              Orden del setlist
-            </h2>
-
-            {items.length === 0 ? (
-              <p style={{ color: palette.textSecondary, fontSize: '13px', margin: '0 0 14px' }}>
-                Aún no hay canciones en este setlist.
-              </p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {items.map((item, idx) => {
-                  const isCurrent = idx === selectedIndex;
-                  return (
-                    <button
-                      key={item.item_id}
-                      type="button"
-                      onClick={() => {
-                        setLiveKeyOverride(null);
-                        setSelectedIndex(idx);
-                      }}
-                      style={{
-                        textAlign: 'left',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: isCurrent ? '1.5px solid #d97706' : `1px solid ${palette.borderColor}`,
-                        backgroundColor: isCurrent ? palette.activeItemBg : palette.subtleSurface,
-                        color: palette.textPrimary,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                        <strong style={{ fontSize: '13px' }}>
-                          {item.position}. {item.title}
-                        </strong>
-                        <span className="mono" style={{ color: palette.keyBadgeText, fontWeight: 800 }}>
-                          {item.effective_key}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
-                        {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
-                        {item.director_cues ? ` · ${item.director_cues}` : ''}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {isDirector && selectedSetlistId && (
-              <form
-                onSubmit={handleAddSongToSetlist}
-                style={{
-                  marginTop: '16px',
-                  paddingTop: '14px',
-                  borderTop: `1px solid ${palette.borderColor}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
-              >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
-                  Agregar canción al setlist
-                </div>
-                {songs.length === 0 ? (
-                  <div
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '10px',
-                      backgroundColor: palette.subtleSurface,
-                      border: `1px dashed ${palette.secondaryBtnBorder}`,
-                      fontSize: '12px',
-                      color: palette.textSecondary,
-                    }}
-                  >
-                    Este grupo aún no tiene canciones en su repertorio. Copia una desde{' '}
-                    <strong>Biblioteca</strong> o crea una con <strong>+ Nueva canción</strong>.
-                  </div>
-                ) : (
-                  <select
-                    value={songToAddId}
-                    onChange={(e) => setSongToAddId(e.target.value)}
-                    style={palette.inputStyle}
-                  >
-                    {songs.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title} (Orig: {s.original_key})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '8px' }}>
-                  <input
-                    placeholder="Tono (ej. A)"
-                    value={targetKeyInput}
-                    onChange={(e) => setTargetKeyInput(e.target.value)}
-                    style={palette.inputStyle}
-                  />
-                  <input
-                    type="number"
-                    placeholder="BPM"
-                    value={bpmOverrideInput}
-                    onChange={(e) => setBpmOverrideInput(e.target.value)}
-                    style={palette.inputStyle}
-                  />
-                </div>
-                <input
-                  placeholder="Cue / señal del director"
-                  value={cuesInput}
-                  onChange={(e) => setCuesInput(e.target.value)}
-                  style={palette.inputStyle}
-                />
-                <button
-                  type="submit"
-                  disabled={songs.length === 0}
-                  style={{
-                    backgroundColor: '#4f46e5',
-                    color: '#ffffff',
-                    border: 'none',
-                    padding: '9px 12px',
-                    borderRadius: '8px',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    cursor: songs.length === 0 ? 'not-allowed' : 'pointer',
-                    opacity: songs.length === 0 ? 0.55 : 1,
-                  }}
-                >
-                  Añadir al setlist
-                </button>
-              </form>
-            )}
-          </aside>
+            </section>
+          )}
         </div>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
