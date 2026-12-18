@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 interface Segment {
   chord?: string;
@@ -37,18 +37,49 @@ function parseChordProLine(line: string): Segment[] {
   return segments;
 }
 
+type RendererTheme = 'light' | 'dark' | 'system';
+
 interface ChordProRendererProps {
   chordpro: string;
   stageMode?: boolean;
   fontSizePx?: number;
+  theme?: RendererTheme;
+}
+
+function useResolvedRendererTheme(
+  theme: RendererTheme | undefined,
+  stageMode: boolean
+): 'light' | 'dark' {
+  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>('light');
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemTheme(mq.matches ? 'dark' : 'light');
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [theme]);
+
+  if (theme === 'dark') return 'dark';
+  if (theme === 'light') return 'light';
+  if (theme === 'system') return systemTheme;
+  return stageMode ? 'dark' : 'light';
 }
 
 export function ChordProRenderer({
   chordpro,
   stageMode = false,
   fontSizePx = 20,
+  theme,
 }: ChordProRendererProps) {
-  const lines = chordpro.split(/\r?\n/);
+  const resolvedTheme = useResolvedRendererTheme(theme, stageMode);
+  const isDark = resolvedTheme === 'dark';
+
+  const lines = useMemo(() => chordpro.split(/\r?\n/), [chordpro]);
+
+  const chordColor = isDark ? '#fde047' : '#1d4ed8';
+  const lyricColor = isDark ? '#ffffff' : '#0f172a';
 
   return (
     <div
@@ -87,10 +118,14 @@ export function ChordProRenderer({
                 <span
                   className="mono"
                   style={{
-                    minHeight: stageMode ? `${Math.round(fontSizePx * 1.15)}px` : `${Math.round(fontSizePx * 1.05)}px`,
-                    fontSize: stageMode ? `${Math.round(fontSizePx * 1.05)}px` : `${Math.round(fontSizePx * 0.92)}px`,
+                    minHeight: stageMode
+                      ? `${Math.round(fontSizePx * 1.15)}px`
+                      : `${Math.round(fontSizePx * 1.05)}px`,
+                    fontSize: stageMode
+                      ? `${Math.round(fontSizePx * 1.05)}px`
+                      : `${Math.round(fontSizePx * 0.92)}px`,
                     fontWeight: 800,
-                    color: seg.chord ? (stageMode ? '#fde047' : '#38bdf8') : 'transparent',
+                    color: seg.chord ? chordColor : 'transparent',
                     userSelect: 'none',
                   }}
                 >
@@ -100,8 +135,8 @@ export function ChordProRenderer({
                   style={{
                     fontSize: `${fontSizePx}px`,
                     lineHeight: 1.35,
-                    fontWeight: stageMode ? 600 : 400,
-                    color: stageMode ? '#ffffff' : '#e2e8f0',
+                    fontWeight: stageMode ? 600 : 500,
+                    color: lyricColor,
                     whiteSpace: 'pre',
                   }}
                 >

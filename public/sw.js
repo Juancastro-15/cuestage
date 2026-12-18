@@ -1,6 +1,5 @@
-const CACHE_NAME = 'cuestage-static-v1';
+const CACHE_NAME = 'cuestage-static-v2';
 const STATIC_ASSETS = [
-  '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
@@ -30,25 +29,44 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Solo interceptar peticiones GET del mismo origen
   if (request.method !== 'GET' || url.origin !== self.location.origin) {
     return;
   }
 
-  // Nunca interceptar APIs ni rutas con sesión/datos dinámicos
   if (url.pathname.startsWith('/api/')) {
+    return;
+  }
+
+  // Manifest: siempre red primero con respaldo en caché
+  if (url.pathname === '/manifest.webmanifest') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request))
+    );
     return;
   }
 
   // Archivos estáticos e íconos: cache-first con respaldo de red
   if (
     url.pathname.startsWith('/icons/') ||
-    url.pathname.startsWith('/_next/static/') ||
-    url.pathname === '/manifest.webmanifest'
+    url.pathname.startsWith('/_next/static/')
   ) {
     event.respondWith(
       caches.match(request).then((cached) => {
