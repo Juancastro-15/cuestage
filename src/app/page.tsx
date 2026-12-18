@@ -185,6 +185,7 @@ export default function CueStageHomePage() {
   const [songs, setSongs] = useState<SongRecord[]>([]);
 
   const [stageMode, setStageMode] = useState<boolean>(false);
+  const [stageForceDark, setStageForceDark] = useState<boolean>(false);
   const [fontSize, setFontSize] = useState<number>(26);
   const [liveKeyOverride, setLiveKeyOverride] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -421,6 +422,7 @@ export default function CueStageHomePage() {
     setUser(null);
     setIsReviewer(false);
     setStageMode(false);
+    setStageForceDark(false);
     setGroups([]);
     setSelectedGroupId('');
     setMembers([]);
@@ -843,14 +845,17 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Stage Mode de alto contraste en tarima (siempre oscuro para visibilidad escénica)
+  // Stage Mode: sigue el tema del sistema por defecto, con opción de forzar negro en tarima
   if (stageMode) {
+    const isStageDark = stageForceDark || palette.isDark;
+    const stageTheme: ResolvedTheme = isStageDark ? 'dark' : 'light';
+
     return (
       <main
         style={{
           minHeight: '100vh',
-          backgroundColor: '#000000',
-          color: '#ffffff',
+          backgroundColor: isStageDark ? '#000000' : '#ffffff',
+          color: isStageDark ? '#ffffff' : '#0f172a',
           padding: '24px 32px',
           display: 'flex',
           flexDirection: 'column',
@@ -865,12 +870,19 @@ export default function CueStageHomePage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: '16px',
-            borderBottom: '2px solid #27272a',
+            borderBottom: isStageDark ? '2px solid #27272a' : '2px solid #e2e8f0',
             paddingBottom: '16px',
           }}
         >
           <div>
-            <div style={{ fontSize: '12px', color: '#facc15', fontWeight: 800, letterSpacing: '0.1em' }}>
+            <div
+              style={{
+                fontSize: '12px',
+                color: isStageDark ? '#facc15' : '#b45309',
+                fontWeight: 800,
+                letterSpacing: '0.1em',
+              }}
+            >
               CUESTAGE · STAGE MODE · {activeGroup ? `${activeGroup.name.toUpperCase()} · ` : ''}
               {effectiveRole.toUpperCase()}
             </div>
@@ -883,9 +895,9 @@ export default function CueStageHomePage() {
             <div
               className="mono"
               style={{
-                backgroundColor: '#18181b',
-                border: '2px solid #facc15',
-                color: '#fde047',
+                backgroundColor: isStageDark ? '#18181b' : '#fef3c7',
+                border: isStageDark ? '2px solid #facc15' : '2px solid #d97706',
+                color: isStageDark ? '#fde047' : '#92400e',
                 padding: '8px 16px',
                 borderRadius: '10px',
                 fontSize: '22px',
@@ -899,9 +911,9 @@ export default function CueStageHomePage() {
               <div
                 className="mono"
                 style={{
-                  backgroundColor: '#18181b',
-                  border: '2px solid #38bdf8',
-                  color: '#7dd3fc',
+                  backgroundColor: isStageDark ? '#18181b' : '#e0f2fe',
+                  border: isStageDark ? '2px solid #38bdf8' : '2px solid #0284c7',
+                  color: isStageDark ? '#7dd3fc' : '#0369a1',
                   padding: '8px 16px',
                   borderRadius: '10px',
                   fontSize: '22px',
@@ -917,8 +929,8 @@ export default function CueStageHomePage() {
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                backgroundColor: '#111827',
-                border: '1px solid #27272a',
+                backgroundColor: isStageDark ? '#111827' : '#f1f5f9',
+                border: isStageDark ? '1px solid #27272a' : '1px solid #cbd5e1',
                 padding: '6px 10px',
                 borderRadius: '10px',
               }}
@@ -930,16 +942,24 @@ export default function CueStageHomePage() {
                   padding: '8px 12px',
                   fontSize: '17px',
                   fontWeight: 700,
-                  backgroundColor: '#27272a',
-                  color: '#fff',
-                  border: 'none',
+                  backgroundColor: isStageDark ? '#27272a' : '#ffffff',
+                  color: isStageDark ? '#ffffff' : '#0f172a',
+                  border: isStageDark ? 'none' : '1px solid #cbd5e1',
                   borderRadius: '7px',
                   cursor: 'pointer',
                 }}
               >
                 A-
               </button>
-              <span className="mono" style={{ fontSize: '15px', color: '#d4d4d8', minWidth: '46px', textAlign: 'center' }}>
+              <span
+                className="mono"
+                style={{
+                  fontSize: '15px',
+                  color: isStageDark ? '#d4d4d8' : '#334155',
+                  minWidth: '46px',
+                  textAlign: 'center',
+                }}
+              >
                 {fontSize}px
               </span>
               <button
@@ -949,9 +969,9 @@ export default function CueStageHomePage() {
                   padding: '8px 12px',
                   fontSize: '17px',
                   fontWeight: 700,
-                  backgroundColor: '#27272a',
-                  color: '#fff',
-                  border: 'none',
+                  backgroundColor: isStageDark ? '#27272a' : '#ffffff',
+                  color: isStageDark ? '#ffffff' : '#0f172a',
+                  border: isStageDark ? 'none' : '1px solid #cbd5e1',
                   borderRadius: '7px',
                   cursor: 'pointer',
                 }}
@@ -960,11 +980,35 @@ export default function CueStageHomePage() {
               </button>
             </div>
 
-            <TunerDrawer variant="dark" />
+            <button
+              type="button"
+              onClick={() => setStageForceDark((v) => !v)}
+              style={{
+                backgroundColor: stageForceDark
+                  ? '#facc15'
+                  : isStageDark
+                    ? '#18181b'
+                    : '#f8fafc',
+                color: stageForceDark ? '#090d16' : isStageDark ? '#e2e8f0' : '#0f172a',
+                border: isStageDark ? '1px solid #3f3f46' : '1px solid #cbd5e1',
+                borderRadius: '10px',
+                padding: '10px 14px',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {stageForceDark ? 'Tarima: Oscuro' : 'Tarima: Auto'}
+            </button>
+
+            <TunerDrawer variant={stageTheme} theme={stageTheme} forceDark={stageForceDark} />
 
             <button
               type="button"
-              onClick={() => setStageMode(false)}
+              onClick={() => {
+                setStageForceDark(false);
+                setStageMode(false);
+              }}
               style={{
                 backgroundColor: '#dc2626',
                 color: '#fff',
@@ -984,13 +1028,13 @@ export default function CueStageHomePage() {
         {activeItem?.director_cues && (
           <div
             style={{
-              backgroundColor: '#292104',
+              backgroundColor: isStageDark ? '#292104' : '#fffbeb',
               borderLeft: '6px solid #facc15',
               padding: '14px 20px',
               borderRadius: '8px',
               fontSize: '22px',
               fontWeight: 700,
-              color: '#fef08a',
+              color: isStageDark ? '#fef08a' : '#92400e',
             }}
           >
             CUE DIRECTOR: {activeItem.director_cues}
@@ -1001,11 +1045,13 @@ export default function CueStageHomePage() {
           {activeItem ? (
             <ChordProRenderer
               chordpro={displayedChordPro}
-              stageMode={true}
+              stageMode={isStageDark}
               fontSizePx={fontSize}
             />
           ) : (
-            <p style={{ fontSize: '22px', color: '#a1a1aa' }}>Selecciona una canción del setlist.</p>
+            <p style={{ fontSize: '22px', color: isStageDark ? '#a1a1aa' : '#64748b' }}>
+              Selecciona una canción del setlist.
+            </p>
           )}
         </section>
 
@@ -1014,7 +1060,7 @@ export default function CueStageHomePage() {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            borderTop: '2px solid #27272a',
+            borderTop: isStageDark ? '2px solid #27272a' : '2px solid #e2e8f0',
             paddingTop: '16px',
             gap: '16px',
           }}
@@ -1031,9 +1077,9 @@ export default function CueStageHomePage() {
               fontSize: '19px',
               fontWeight: 700,
               borderRadius: '10px',
-              backgroundColor: '#18181b',
-              color: '#fff',
-              border: '1px solid #3f3f46',
+              backgroundColor: isStageDark ? '#18181b' : '#f1f5f9',
+              color: isStageDark ? '#ffffff' : '#0f172a',
+              border: isStageDark ? '1px solid #3f3f46' : '1px solid #cbd5e1',
               opacity: selectedIndex <= 0 ? 0.35 : 1,
               cursor: selectedIndex <= 0 ? 'not-allowed' : 'pointer',
             }}
@@ -1041,7 +1087,7 @@ export default function CueStageHomePage() {
             ← Anterior
           </button>
 
-          <div style={{ fontSize: '18px', color: '#a1a1aa' }}>
+          <div style={{ fontSize: '18px', color: isStageDark ? '#a1a1aa' : '#64748b' }}>
             Canción {items.length ? selectedIndex + 1 : 0} de {items.length}
           </div>
 
@@ -1230,11 +1276,14 @@ export default function CueStageHomePage() {
               />
             )}
 
-            <TunerDrawer variant={systemTheme} />
+            <TunerDrawer variant={systemTheme} theme={systemTheme} />
 
             <button
               type="button"
-              onClick={() => setStageMode(true)}
+              onClick={() => {
+                setStageForceDark(false);
+                setStageMode(true);
+              }}
               style={{
                 backgroundColor: palette.stageBtnBg,
                 color: palette.stageBtnText,

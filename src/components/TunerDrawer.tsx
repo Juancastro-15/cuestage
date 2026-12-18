@@ -10,30 +10,32 @@ type TunerThemeMode = 'light' | 'dark' | 'system';
 interface TunerDrawerProps {
   variant?: 'light' | 'dark';
   theme?: TunerThemeMode;
+  forceDark?: boolean;
 }
 
-function useResolvedTheme(theme: TunerThemeMode): 'light' | 'dark' {
+function useResolvedTheme(theme: TunerThemeMode, forceDark?: boolean): 'light' | 'dark' {
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>('light');
 
   useEffect(() => {
-    if (theme !== 'system' || typeof window === 'undefined') return;
+    if (forceDark || theme !== 'system' || typeof window === 'undefined') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const sync = () => setSystemTheme(mq.matches ? 'dark' : 'light');
     sync();
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
-  }, [theme]);
+  }, [theme, forceDark]);
 
+  if (forceDark) return 'dark';
   if (theme === 'system') return systemTheme;
   return theme;
 }
 
-export function TunerDrawer({ variant, theme }: TunerDrawerProps) {
+export function TunerDrawer({ variant, theme, forceDark }: TunerDrawerProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   const effectiveMode: TunerThemeMode = theme ?? variant ?? 'system';
-  const resolvedTheme = useResolvedTheme(effectiveMode);
+  const resolvedTheme = useResolvedTheme(effectiveMode, forceDark);
   const isDark = resolvedTheme === 'dark';
 
   useEffect(() => {
@@ -91,6 +93,7 @@ export function TunerDrawer({ variant, theme }: TunerDrawerProps) {
         position: 'fixed',
         inset: 0,
         zIndex: 9999,
+        colorScheme: resolvedTheme,
         backgroundColor: isDark ? 'rgba(2, 6, 23, 0.78)' : 'rgba(15, 23, 42, 0.45)',
         backdropFilter: 'blur(4px)',
         display: 'flex',
