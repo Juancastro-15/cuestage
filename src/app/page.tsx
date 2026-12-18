@@ -14,6 +14,7 @@ const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb'
 
 type UserRole = 'director' | 'musico';
 type AuthMode = 'login' | 'register';
+type ResolvedTheme = 'light' | 'dark';
 
 interface SessionUser {
   id: string;
@@ -75,25 +76,88 @@ interface SongRecord {
   source_global_song_id?: string | null;
 }
 
-const inputLightStyle: React.CSSProperties = {
-  width: '100%',
-  minWidth: 0,
-  padding: '10px 12px',
-  borderRadius: '10px',
-  backgroundColor: '#f8fafc',
-  color: '#0f172a',
-  border: '1px solid #cbd5e1',
-  fontSize: '14px',
-};
+function useSystemTheme(): ResolvedTheme {
+  const [theme, setTheme] = useState<ResolvedTheme>('light');
 
-const cardLightStyle: React.CSSProperties = {
-  backgroundColor: '#ffffff',
-  border: '1px solid #e2e8f0',
-  borderRadius: '16px',
-  boxShadow: '0 4px 20px rgba(15, 23, 42, 0.04)',
-};
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setTheme(media.matches ? 'dark' : 'light');
+
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+
+  return theme;
+}
+
+function getThemePalette(theme: ResolvedTheme) {
+  const isDark = theme === 'dark';
+
+  return {
+    isDark,
+    pageBg: isDark ? '#090d16' : '#f4f6fa',
+    loginBg: isDark
+      ? 'radial-gradient(circle at top, rgba(99, 102, 241, 0.18), transparent 60%), #090d16'
+      : 'radial-gradient(circle at top, rgba(79, 70, 229, 0.08), transparent 60%), #f1f5f9',
+    textPrimary: isDark ? '#f8fafc' : '#0f172a',
+    textSecondary: isDark ? '#94a3b8' : '#64748b',
+    textMuted: isDark ? '#cbd5e1' : '#334155',
+    cardStyle: {
+      backgroundColor: isDark ? '#111827' : '#ffffff',
+      border: isDark ? '1px solid #1f2937' : '1px solid #e2e8f0',
+      borderRadius: '16px',
+      boxShadow: isDark
+        ? '0 10px 30px rgba(0, 0, 0, 0.35)'
+        : '0 4px 20px rgba(15, 23, 42, 0.04)',
+    } as React.CSSProperties,
+    inputStyle: {
+      width: '100%',
+      minWidth: 0,
+      padding: '10px 12px',
+      borderRadius: '10px',
+      backgroundColor: isDark ? '#0b1220' : '#f8fafc',
+      color: isDark ? '#f8fafc' : '#0f172a',
+      border: isDark ? '1px solid #334155' : '1px solid #cbd5e1',
+      fontSize: '14px',
+    } as React.CSSProperties,
+    subtleSurface: isDark ? '#0b1220' : '#f8fafc',
+    borderColor: isDark ? '#1f2937' : '#e2e8f0',
+    pillBg: isDark ? '#1e1b4b' : '#eef2ff',
+    pillBorder: isDark ? '#4338ca' : '#c7d2fe',
+    pillText: isDark ? '#c7d2fe' : '#4338ca',
+    segmentedBg: isDark ? '#0b1220' : '#f1f5f9',
+    segmentedActiveBg: isDark ? '#1e293b' : '#ffffff',
+    secondaryBtnBg: isDark ? '#111827' : '#ffffff',
+    secondaryBtnBorder: isDark ? '#334155' : '#cbd5e1',
+    secondaryBtnText: isDark ? '#e2e8f0' : '#0f172a',
+    newSongBtnBg: isDark ? '#1e1b4b' : '#eef2ff',
+    newSongBtnText: isDark ? '#c7d2fe' : '#3730a3',
+    newSongBtnBorder: isDark ? '#3730a3' : '#c7d2fe',
+    codeBg: isDark ? '#1e293b' : '#f1f5f9',
+    codeText: isDark ? '#e2e8f0' : '#334155',
+    statusText: isDark ? '#4ade80' : '#15803d',
+    errorBg: isDark ? '#450a0a' : '#fef2f2',
+    errorBorder: isDark ? '#991b1b' : '#fecaca',
+    errorText: isDark ? '#fca5a5' : '#b91c1c',
+    cueBg: isDark ? '#292104' : '#fffbeb',
+    cueBorder: isDark ? '#854d0e' : '#fde68a',
+    cueText: isDark ? '#fef08a' : '#92400e',
+    activeSetlistBg: isDark ? '#1e1b4b' : '#eef2ff',
+    activeItemBg: isDark ? '#292104' : '#fffbeb',
+    keyBadgeBg: isDark ? '#292104' : '#fef3c7',
+    keyBadgeText: isDark ? '#fde047' : '#92400e',
+    keyBadgeBorder: isDark ? '#ca8a04' : '#f59e0b',
+    stageBtnBg: isDark ? '#facc15' : '#0f172a',
+    stageBtnText: isDark ? '#090d16' : '#facc15',
+    linkColor: isDark ? '#818cf8' : '#4f46e5',
+  };
+}
 
 export default function CueStageHomePage() {
+  const systemTheme = useSystemTheme();
+  const palette = useMemo(() => getThemePalette(systemTheme), [systemTheme]);
+
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isReviewer, setIsReviewer] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
@@ -532,8 +596,8 @@ export default function CueStageHomePage() {
           minHeight: '100vh',
           display: 'grid',
           placeItems: 'center',
-          backgroundColor: '#f8fafc',
-          color: '#475569',
+          backgroundColor: palette.pageBg,
+          color: palette.textSecondary,
         }}
       >
         Cargando CueStage...
@@ -541,7 +605,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Pantalla de Login / Registro (tema claro)
+  // Pantalla de Login / Registro (adapta al tema del sistema)
   if (!user) {
     const isRegister = authMode === 'register';
 
@@ -552,18 +616,19 @@ export default function CueStageHomePage() {
           display: 'grid',
           placeItems: 'center',
           padding: '24px',
-          background:
-            'radial-gradient(circle at top, rgba(79, 70, 229, 0.08), transparent 60%), #f1f5f9',
-          color: '#0f172a',
+          background: palette.loginBg,
+          color: palette.textPrimary,
         }}
       >
         <div
           style={{
             width: '100%',
             maxWidth: '420px',
-            ...cardLightStyle,
+            ...palette.cardStyle,
             padding: '28px',
-            boxShadow: '0 20px 45px rgba(15, 23, 42, 0.08)',
+            boxShadow: palette.isDark
+              ? '0 24px 55px rgba(0, 0, 0, 0.55)'
+              : '0 20px 45px rgba(15, 23, 42, 0.08)',
           }}
         >
           <div
@@ -572,9 +637,9 @@ export default function CueStageHomePage() {
               fontSize: '11px',
               fontWeight: 800,
               letterSpacing: '0.1em',
-              color: '#4338ca',
-              backgroundColor: '#eef2ff',
-              border: '1px solid #c7d2fe',
+              color: palette.pillText,
+              backgroundColor: palette.pillBg,
+              border: `1px solid ${palette.pillBorder}`,
               padding: '4px 10px',
               borderRadius: '999px',
               marginBottom: '12px',
@@ -583,10 +648,10 @@ export default function CueStageHomePage() {
             CUESTAGE · LIVE & REHEARSAL
           </div>
 
-          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800, color: '#0f172a' }}>
+          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800, color: palette.textPrimary }}>
             {isRegister ? 'Crear cuenta' : 'Iniciar sesión'}
           </h1>
-          <p style={{ margin: '0 0 18px', color: '#64748b', fontSize: '14px' }}>
+          <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
             {isRegister
               ? 'Al registrarte obtendrás tu propio grupo como Director y podrás unirte a otros grupos.'
               : 'Entra con tu correo y contraseña para gestionar o leer setlists.'}
@@ -597,10 +662,10 @@ export default function CueStageHomePage() {
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
               gap: '6px',
-              backgroundColor: '#f1f5f9',
+              backgroundColor: palette.segmentedBg,
               padding: '4px',
               borderRadius: '10px',
-              border: '1px solid #e2e8f0',
+              border: `1px solid ${palette.borderColor}`,
               marginBottom: '18px',
             }}
           >
@@ -617,9 +682,9 @@ export default function CueStageHomePage() {
                 fontWeight: 700,
                 fontSize: '13px',
                 cursor: 'pointer',
-                backgroundColor: !isRegister ? '#ffffff' : 'transparent',
-                color: !isRegister ? '#0f172a' : '#64748b',
-                boxShadow: !isRegister ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                backgroundColor: !isRegister ? palette.segmentedActiveBg : 'transparent',
+                color: !isRegister ? palette.textPrimary : palette.textSecondary,
+                boxShadow: !isRegister ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
               }}
             >
               Iniciar sesión
@@ -637,9 +702,9 @@ export default function CueStageHomePage() {
                 fontWeight: 700,
                 fontSize: '13px',
                 cursor: 'pointer',
-                backgroundColor: isRegister ? '#ffffff' : 'transparent',
-                color: isRegister ? '#0f172a' : '#64748b',
-                boxShadow: isRegister ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+                backgroundColor: isRegister ? palette.segmentedActiveBg : 'transparent',
+                color: isRegister ? palette.textPrimary : palette.textSecondary,
+                boxShadow: isRegister ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
               }}
             >
               Crear cuenta
@@ -652,7 +717,15 @@ export default function CueStageHomePage() {
           >
             {isRegister && (
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: palette.textMuted,
+                    marginBottom: '6px',
+                  }}
+                >
                   Nombre completo
                 </label>
                 <input
@@ -661,13 +734,21 @@ export default function CueStageHomePage() {
                   onChange={(e) => setRegisterName(e.target.value)}
                   placeholder="Ej. Juan Castro"
                   required
-                  style={inputLightStyle}
+                  style={palette.inputStyle}
                 />
               </div>
             )}
 
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: palette.textMuted,
+                  marginBottom: '6px',
+                }}
+              >
                 Correo electrónico
               </label>
               <input
@@ -676,12 +757,20 @@ export default function CueStageHomePage() {
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="correo@ejemplo.com"
                 required
-                style={inputLightStyle}
+                style={palette.inputStyle}
               />
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  color: palette.textMuted,
+                  marginBottom: '6px',
+                }}
+              >
                 Contraseña
               </label>
               <input
@@ -690,7 +779,7 @@ export default function CueStageHomePage() {
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder={isRegister ? 'Mínimo 6 caracteres' : '••••••••••••'}
                 required
-                style={inputLightStyle}
+                style={palette.inputStyle}
               />
             </div>
 
@@ -701,7 +790,7 @@ export default function CueStageHomePage() {
                   style={{
                     fontSize: '13px',
                     fontWeight: 600,
-                    color: '#4f46e5',
+                    color: palette.linkColor,
                     textDecoration: 'none',
                   }}
                 >
@@ -713,9 +802,9 @@ export default function CueStageHomePage() {
             {loginError && (
               <div
                 style={{
-                  backgroundColor: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  color: '#b91c1c',
+                  backgroundColor: palette.errorBg,
+                  border: `1px solid ${palette.errorBorder}`,
+                  color: palette.errorText,
                   padding: '10px 12px',
                   borderRadius: '8px',
                   fontSize: '13px',
@@ -754,7 +843,7 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Stage Mode de alto contraste en tarima
+  // Stage Mode de alto contraste en tarima (siempre oscuro para visibilidad escénica)
   if (stageMode) {
     return (
       <main
@@ -945,7 +1034,7 @@ export default function CueStageHomePage() {
               backgroundColor: '#18181b',
               color: '#fff',
               border: '1px solid #3f3f46',
-              opacity: selectedIndex <= 0 ? 0.45 : 1,
+              opacity: selectedIndex <= 0 ? 0.35 : 1,
               cursor: selectedIndex <= 0 ? 'not-allowed' : 'pointer',
             }}
           >
@@ -971,7 +1060,7 @@ export default function CueStageHomePage() {
               fontSize: '19px',
               fontWeight: 800,
               borderRadius: '10px',
-              opacity: selectedIndex >= items.length - 1 ? 0.45 : 1,
+              opacity: selectedIndex >= items.length - 1 ? 0.35 : 1,
               cursor: selectedIndex >= items.length - 1 ? 'not-allowed' : 'pointer',
             }}
           >
@@ -982,13 +1071,13 @@ export default function CueStageHomePage() {
     );
   }
 
-  // Vista principal de estudio / ensayo (tema claro)
+  // Vista principal de estudio / ensayo (sigue el tema del sistema)
   return (
     <main
       style={{
         minHeight: '100vh',
-        backgroundColor: '#f4f6fa',
-        color: '#0f172a',
+        backgroundColor: palette.pageBg,
+        color: palette.textPrimary,
         padding: '24px',
       }}
     >
@@ -1002,12 +1091,12 @@ export default function CueStageHomePage() {
             gap: '16px',
             marginBottom: '20px',
             padding: '16px 20px',
-            ...cardLightStyle,
+            ...palette.cardStyle,
           }}
         >
           <div style={{ minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', color: '#0f172a' }}>
+              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', color: palette.textPrimary }}>
                 CueStage
               </h1>
               <span
@@ -1017,14 +1106,14 @@ export default function CueStageHomePage() {
                   letterSpacing: '0.08em',
                   padding: '3px 9px',
                   borderRadius: '999px',
-                  backgroundColor: isDirector ? '#fef3c7' : '#e0f2fe',
-                  color: isDirector ? '#92400e' : '#0369a1',
-                  border: isDirector ? '1px solid #fcd34d' : '1px solid #bae6fd',
+                  backgroundColor: isDirector ? (palette.isDark ? '#292104' : '#fef3c7') : (palette.isDark ? '#082f49' : '#e0f2fe'),
+                  color: isDirector ? (palette.isDark ? '#fde047' : '#92400e') : (palette.isDark ? '#7dd3fc' : '#0369a1'),
+                  border: isDirector ? (palette.isDark ? '1px solid #a16207' : '1px solid #fcd34d') : (palette.isDark ? '1px solid #0369a1' : '1px solid #bae6fd'),
                 }}
               >
                 {isDirector ? 'DIRECTOR' : 'MÚSICO'}
               </span>
-              <span style={{ fontSize: '13px', color: '#475569', fontWeight: 500 }}>
+              <span style={{ fontSize: '13px', color: palette.textSecondary, fontWeight: 500 }}>
                 {user.name}
               </span>
 
@@ -1035,9 +1124,9 @@ export default function CueStageHomePage() {
                   style={{
                     padding: '6px 10px',
                     borderRadius: '8px',
-                    backgroundColor: '#f8fafc',
-                    color: '#0f172a',
-                    border: '1px solid #cbd5e1',
+                    backgroundColor: palette.subtleSurface,
+                    color: palette.textPrimary,
+                    border: `1px solid ${palette.secondaryBtnBorder}`,
                     fontSize: '13px',
                     fontWeight: 700,
                   }}
@@ -1055,9 +1144,9 @@ export default function CueStageHomePage() {
                   className="mono"
                   style={{
                     fontSize: '12px',
-                    color: '#334155',
-                    backgroundColor: '#f1f5f9',
-                    border: '1px solid #e2e8f0',
+                    color: palette.codeText,
+                    backgroundColor: palette.codeBg,
+                    border: `1px solid ${palette.borderColor}`,
                     padding: '4px 8px',
                     borderRadius: '6px',
                   }}
@@ -1066,27 +1155,27 @@ export default function CueStageHomePage() {
                 </span>
               )}
             </div>
-            <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '13px' }}>
+            <p style={{ margin: '4px 0 0', color: palette.textSecondary, fontSize: '13px' }}>
               Repertorios por grupo, transposición ChordPro en tiempo real y señales de escenario
             </p>
           </div>
 
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
             {statusMessage && (
-              <span style={{ fontSize: '13px', color: '#15803d', fontWeight: 600 }}>
+              <span style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>
                 {statusMessage}
               </span>
             )}
 
-            {isReviewer && <AdminUsersModal theme="light" />}
+            {isReviewer && <AdminUsersModal theme={systemTheme} />}
 
             <button
               type="button"
               onClick={() => setShowGroupsPanel((v) => !v)}
               style={{
-                backgroundColor: '#ffffff',
-                color: '#0f172a',
-                border: '1px solid #cbd5e1',
+                backgroundColor: palette.secondaryBtnBg,
+                color: palette.secondaryBtnText,
+                border: `1px solid ${palette.secondaryBtnBorder}`,
                 padding: '10px 14px',
                 borderRadius: '9px',
                 cursor: 'pointer',
@@ -1102,9 +1191,9 @@ export default function CueStageHomePage() {
                 type="button"
                 onClick={() => setShowNewSongForm((v) => !v)}
                 style={{
-                  backgroundColor: '#eef2ff',
-                  color: '#3730a3',
-                  border: '1px solid #c7d2fe',
+                  backgroundColor: palette.newSongBtnBg,
+                  color: palette.newSongBtnText,
+                  border: `1px solid ${palette.newSongBtnBorder}`,
                   padding: '10px 14px',
                   borderRadius: '9px',
                   cursor: 'pointer',
@@ -1126,7 +1215,7 @@ export default function CueStageHomePage() {
                   service_date: sl.event_date,
                 }))}
                 activeSetlistId={selectedSetlistId || null}
-                theme="light"
+                theme={systemTheme}
                 onAdopted={async ({ addedToSetlist }) => {
                   setStatusMessage(
                     addedToSetlist
@@ -1141,14 +1230,14 @@ export default function CueStageHomePage() {
               />
             )}
 
-            <TunerDrawer variant="light" />
+            <TunerDrawer variant={systemTheme} />
 
             <button
               type="button"
               onClick={() => setStageMode(true)}
               style={{
-                backgroundColor: '#0f172a',
-                color: '#facc15',
+                backgroundColor: palette.stageBtnBg,
+                color: palette.stageBtnText,
                 border: 'none',
                 padding: '10px 18px',
                 borderRadius: '9px',
@@ -1164,9 +1253,9 @@ export default function CueStageHomePage() {
               type="button"
               onClick={handleLogout}
               style={{
-                backgroundColor: '#ffffff',
-                color: '#475569',
-                border: '1px solid #cbd5e1',
+                backgroundColor: palette.secondaryBtnBg,
+                color: palette.textSecondary,
+                border: `1px solid ${palette.secondaryBtnBorder}`,
                 padding: '10px 14px',
                 borderRadius: '9px',
                 cursor: 'pointer',
@@ -1183,7 +1272,7 @@ export default function CueStageHomePage() {
         {showGroupsPanel && (
           <section
             style={{
-              ...cardLightStyle,
+              ...palette.cardStyle,
               padding: '20px',
               marginBottom: '24px',
               display: 'grid',
@@ -1193,7 +1282,7 @@ export default function CueStageHomePage() {
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
               <form onSubmit={handleCreateGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: '#92400e' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: palette.isDark ? '#fbbf24' : '#92400e' }}>
                   Crear nuevo grupo (serás Director)
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -1201,7 +1290,7 @@ export default function CueStageHomePage() {
                     placeholder="Nombre del grupo o banda"
                     value={newGroupName}
                     onChange={(e) => setNewGroupName(e.target.value)}
-                    style={{ ...inputLightStyle, flex: 1 }}
+                    style={{ ...palette.inputStyle, flex: 1 }}
                   />
                   <button
                     type="submit"
@@ -1221,7 +1310,7 @@ export default function CueStageHomePage() {
               </form>
 
               <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ fontSize: '13px', fontWeight: 700, color: '#0369a1' }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: palette.isDark ? '#38bdf8' : '#0369a1' }}>
                   Unirse a un grupo con código (entras como Músico)
                 </div>
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -1229,7 +1318,7 @@ export default function CueStageHomePage() {
                     placeholder="Ej. CUE-A1B2C3"
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value)}
-                    style={{ ...inputLightStyle, flex: 1 }}
+                    style={{ ...palette.inputStyle, flex: 1 }}
                   />
                   <button
                     type="submit"
@@ -1249,18 +1338,18 @@ export default function CueStageHomePage() {
               </form>
 
               {groupFeedback && (
-                <div style={{ fontSize: '13px', color: '#15803d', fontWeight: 600 }}>
+                <div style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>
                   {groupFeedback}
                 </div>
               )}
             </div>
 
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '10px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: palette.textPrimary, marginBottom: '10px' }}>
                 Miembros en {activeGroup?.name ?? 'el grupo'}
               </div>
               {members.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
                   Sin miembros cargados.
                 </p>
               ) : (
@@ -1277,13 +1366,13 @@ export default function CueStageHomePage() {
                           gap: '10px',
                           padding: '9px 12px',
                           borderRadius: '10px',
-                          backgroundColor: '#f8fafc',
-                          border: '1px solid #e2e8f0',
+                          backgroundColor: palette.subtleSurface,
+                          border: `1px solid ${palette.borderColor}`,
                         }}
                       >
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a' }}>{m.name}</div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: palette.textPrimary }}>{m.name}</div>
+                          <div style={{ fontSize: '11px', color: palette.textSecondary }}>
                             {m.email} · <strong>{m.role === 'director' ? 'Director' : 'Músico'}</strong>
                           </div>
                         </div>
@@ -1295,9 +1384,11 @@ export default function CueStageHomePage() {
                             style={{
                               padding: '6px 10px',
                               borderRadius: '7px',
-                              border: '1px solid #cbd5e1',
-                              backgroundColor: '#ffffff',
-                              color: m.role === 'director' ? '#0369a1' : '#92400e',
+                              border: `1px solid ${palette.secondaryBtnBorder}`,
+                              backgroundColor: palette.secondaryBtnBg,
+                              color: m.role === 'director'
+                                ? (palette.isDark ? '#38bdf8' : '#0369a1')
+                                : (palette.isDark ? '#fbbf24' : '#92400e'),
                               fontSize: '12px',
                               fontWeight: 700,
                               cursor: 'pointer',
@@ -1320,7 +1411,7 @@ export default function CueStageHomePage() {
           <form
             onSubmit={handleCreateSong}
             style={{
-              ...cardLightStyle,
+              ...palette.cardStyle,
               padding: '18px',
               marginBottom: '24px',
               display: 'grid',
@@ -1333,18 +1424,18 @@ export default function CueStageHomePage() {
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               required
-              style={inputLightStyle}
+              style={palette.inputStyle}
             />
             <input
               placeholder="Artista / Banda"
               value={newArtist}
               onChange={(e) => setNewArtist(e.target.value)}
-              style={inputLightStyle}
+              style={palette.inputStyle}
             />
             <select
               value={newOriginalKey}
               onChange={(e) => setNewOriginalKey(e.target.value)}
-              style={inputLightStyle}
+              style={palette.inputStyle}
             >
               {MUSICAL_KEYS.map((k) => (
                 <option key={k} value={k}>Tono original: {k}</option>
@@ -1355,7 +1446,7 @@ export default function CueStageHomePage() {
               placeholder="BPM"
               value={newBpm}
               onChange={(e) => setNewBpm(e.target.value)}
-              style={inputLightStyle}
+              style={palette.inputStyle}
             />
 
             <ChordEditorToolbar
@@ -1373,7 +1464,7 @@ export default function CueStageHomePage() {
               rows={4}
               required
               style={{
-                ...inputLightStyle,
+                ...palette.inputStyle,
                 gridColumn: '1 / -1',
               }}
             />
@@ -1407,9 +1498,9 @@ export default function CueStageHomePage() {
                 type="button"
                 onClick={() => setShowSongPreview((v) => !v)}
                 style={{
-                  backgroundColor: '#f8fafc',
-                  color: '#334155',
-                  border: '1px solid #cbd5e1',
+                  backgroundColor: palette.subtleSurface,
+                  color: palette.textMuted,
+                  border: `1px solid ${palette.secondaryBtnBorder}`,
                   padding: '9px 14px',
                   borderRadius: '8px',
                   fontWeight: 700,
@@ -1427,11 +1518,11 @@ export default function CueStageHomePage() {
                   gridColumn: '1 / -1',
                   padding: '14px 16px',
                   borderRadius: '12px',
-                  backgroundColor: '#f8fafc',
-                  border: '1px solid #e2e8f0',
+                  backgroundColor: palette.subtleSurface,
+                  border: `1px solid ${palette.borderColor}`,
                 }}
               >
-                <div style={{ fontSize: '11px', fontWeight: 800, color: '#64748b', marginBottom: '8px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: palette.textSecondary, marginBottom: '8px' }}>
                   VISTA PREVIA EN VIVO
                 </div>
                 <ChordProRenderer chordpro={newChordPro} fontSizePx={19} />
@@ -1451,18 +1542,18 @@ export default function CueStageHomePage() {
           {/* Columna 1: Setlists */}
           <aside
             style={{
-              ...cardLightStyle,
+              ...palette.cardStyle,
               padding: '18px',
               minWidth: 0,
             }}
           >
-            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: palette.textPrimary }}>
               Setlists
             </h2>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
               {setlists.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
                   No hay setlists creados aún en este grupo.
                 </p>
               ) : (
@@ -1477,14 +1568,14 @@ export default function CueStageHomePage() {
                         textAlign: 'left',
                         padding: '11px 13px',
                         borderRadius: '10px',
-                        border: active ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                        backgroundColor: active ? '#eef2ff' : '#f8fafc',
-                        color: '#0f172a',
+                        border: active ? '1.5px solid #4f46e5' : `1px solid ${palette.borderColor}`,
+                        backgroundColor: active ? palette.activeSetlistBg : palette.subtleSurface,
+                        color: palette.textPrimary,
                         cursor: 'pointer',
                       }}
                     >
                       <div style={{ fontWeight: 700, fontSize: '14px' }}>{sl.name}</div>
-                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
                         {sl.event_date ?? 'Sin fecha'} · {sl.song_count} canciones
                       </div>
                     </button>
@@ -1498,31 +1589,31 @@ export default function CueStageHomePage() {
                 onSubmit={handleCreateSetlist}
                 style={{
                   paddingTop: '14px',
-                  borderTop: '1px solid #e2e8f0',
+                  borderTop: `1px solid ${palette.borderColor}`,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
                 }}
               >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
                   Nuevo setlist
                 </div>
                 <input
                   placeholder="Ej. Servicio Domingo AM"
                   value={newSetlistName}
                   onChange={(e) => setNewSetlistName(e.target.value)}
-                  style={inputLightStyle}
+                  style={palette.inputStyle}
                 />
                 <input
                   type="date"
                   value={newSetlistDate}
                   onChange={(e) => setNewSetlistDate(e.target.value)}
-                  style={inputLightStyle}
+                  style={palette.inputStyle}
                 />
                 <button
                   type="submit"
                   style={{
-                    backgroundColor: '#0f172a',
+                    backgroundColor: palette.isDark ? '#4f46e5' : '#0f172a',
                     color: '#ffffff',
                     border: 'none',
                     padding: '9px 12px',
@@ -1541,7 +1632,7 @@ export default function CueStageHomePage() {
           {/* Columna 2: Visor principal ChordPro */}
           <section
             style={{
-              ...cardLightStyle,
+              ...palette.cardStyle,
               padding: '22px',
               minWidth: 0,
             }}
@@ -1557,16 +1648,16 @@ export default function CueStageHomePage() {
                     gap: '12px',
                     paddingBottom: '16px',
                     marginBottom: '18px',
-                    borderBottom: '1px solid #e2e8f0',
+                    borderBottom: `1px solid ${palette.borderColor}`,
                   }}
                 >
                   <div>
-                    <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: '#0f172a' }}>
+                    <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 800, color: palette.textPrimary }}>
                       {activeItem.position}. {activeItem.title}
                     </h2>
-                    <div style={{ color: '#64748b', fontSize: '13px', marginTop: '4px' }}>
+                    <div style={{ color: palette.textSecondary, fontSize: '13px', marginTop: '4px' }}>
                       {activeItem.artist ?? 'Artista no especificado'} · Original:{' '}
-                      <strong className="mono" style={{ color: '#0f172a' }}>{activeItem.original_key}</strong>
+                      <strong className="mono" style={{ color: palette.textPrimary }}>{activeItem.original_key}</strong>
                       {activeItem.effective_bpm ? ` · ${activeItem.effective_bpm} BPM` : ''}
                       {` · ${activeItem.time_signature}`}
                     </div>
@@ -1580,14 +1671,14 @@ export default function CueStageHomePage() {
                         <SubmitToLibraryModal
                           groupId={selectedGroupId}
                           song={activeSongRecord}
-                          theme="light"
+                          theme={systemTheme}
                           onSubmitted={async () => {
                             setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
                           }}
                         />
                       )}
 
-                    <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+                    <span style={{ fontSize: '12px', color: palette.textSecondary, fontWeight: 600 }}>
                       Tono en vivo:
                     </span>
                     <select
@@ -1597,9 +1688,9 @@ export default function CueStageHomePage() {
                       style={{
                         padding: '8px 12px',
                         borderRadius: '8px',
-                        backgroundColor: '#fef3c7',
-                        color: '#92400e',
-                        border: '1px solid #f59e0b',
+                        backgroundColor: palette.keyBadgeBg,
+                        color: palette.keyBadgeText,
+                        border: `1px solid ${palette.keyBadgeBorder}`,
                         fontWeight: 800,
                       }}
                     >
@@ -1615,9 +1706,9 @@ export default function CueStageHomePage() {
                 {activeItem.director_cues && (
                   <div
                     style={{
-                      backgroundColor: '#fffbeb',
-                      border: '1px solid #fde68a',
-                      color: '#92400e',
+                      backgroundColor: palette.cueBg,
+                      border: `1px solid ${palette.cueBorder}`,
+                      color: palette.cueText,
                       padding: '12px 16px',
                       borderRadius: '10px',
                       marginBottom: '20px',
@@ -1632,7 +1723,7 @@ export default function CueStageHomePage() {
                 <ChordProRenderer chordpro={displayedChordPro} fontSizePx={21} />
               </>
             ) : (
-              <div style={{ padding: '36px 12px', textAlign: 'center', color: '#64748b' }}>
+              <div style={{ padding: '36px 12px', textAlign: 'center', color: palette.textSecondary }}>
                 Selecciona un setlist y agrega canciones para ver su partitura en ChordPro.
               </div>
             )}
@@ -1641,17 +1732,17 @@ export default function CueStageHomePage() {
           {/* Columna 3: Orden del setlist y agregar canción */}
           <aside
             style={{
-              ...cardLightStyle,
+              ...palette.cardStyle,
               padding: '18px',
               minWidth: 0,
             }}
           >
-            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+            <h2 style={{ margin: '0 0 14px', fontSize: '15px', fontWeight: 700, color: palette.textPrimary }}>
               Orden del setlist
             </h2>
 
             {items.length === 0 ? (
-              <p style={{ color: '#64748b', fontSize: '13px', margin: '0 0 14px' }}>
+              <p style={{ color: palette.textSecondary, fontSize: '13px', margin: '0 0 14px' }}>
                 Aún no hay canciones en este setlist.
               </p>
             ) : (
@@ -1670,9 +1761,9 @@ export default function CueStageHomePage() {
                         textAlign: 'left',
                         padding: '10px 12px',
                         borderRadius: '10px',
-                        border: isCurrent ? '1.5px solid #d97706' : '1px solid #e2e8f0',
-                        backgroundColor: isCurrent ? '#fffbeb' : '#f8fafc',
-                        color: '#0f172a',
+                        border: isCurrent ? '1.5px solid #d97706' : `1px solid ${palette.borderColor}`,
+                        backgroundColor: isCurrent ? palette.activeItemBg : palette.subtleSurface,
+                        color: palette.textPrimary,
                         cursor: 'pointer',
                       }}
                     >
@@ -1680,11 +1771,11 @@ export default function CueStageHomePage() {
                         <strong style={{ fontSize: '13px' }}>
                           {item.position}. {item.title}
                         </strong>
-                        <span className="mono" style={{ color: '#b45309', fontWeight: 800 }}>
+                        <span className="mono" style={{ color: palette.keyBadgeText, fontWeight: 800 }}>
                           {item.effective_key}
                         </span>
                       </div>
-                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
                         {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
                         {item.director_cues ? ` · ${item.director_cues}` : ''}
                       </div>
@@ -1700,13 +1791,13 @@ export default function CueStageHomePage() {
                 style={{
                   marginTop: '16px',
                   paddingTop: '14px',
-                  borderTop: '1px solid #e2e8f0',
+                  borderTop: `1px solid ${palette.borderColor}`,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '8px',
                 }}
               >
-                <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
                   Agregar canción al setlist
                 </div>
                 {songs.length === 0 ? (
@@ -1714,10 +1805,10 @@ export default function CueStageHomePage() {
                     style={{
                       padding: '10px 12px',
                       borderRadius: '10px',
-                      backgroundColor: '#f8fafc',
-                      border: '1px dashed #cbd5e1',
+                      backgroundColor: palette.subtleSurface,
+                      border: `1px dashed ${palette.secondaryBtnBorder}`,
                       fontSize: '12px',
-                      color: '#64748b',
+                      color: palette.textSecondary,
                     }}
                   >
                     Este grupo aún no tiene canciones en su repertorio. Copia una desde{' '}
@@ -1727,7 +1818,7 @@ export default function CueStageHomePage() {
                   <select
                     value={songToAddId}
                     onChange={(e) => setSongToAddId(e.target.value)}
-                    style={inputLightStyle}
+                    style={palette.inputStyle}
                   >
                     {songs.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1741,21 +1832,21 @@ export default function CueStageHomePage() {
                     placeholder="Tono (ej. A)"
                     value={targetKeyInput}
                     onChange={(e) => setTargetKeyInput(e.target.value)}
-                    style={inputLightStyle}
+                    style={palette.inputStyle}
                   />
                   <input
                     type="number"
                     placeholder="BPM"
                     value={bpmOverrideInput}
                     onChange={(e) => setBpmOverrideInput(e.target.value)}
-                    style={inputLightStyle}
+                    style={palette.inputStyle}
                   />
                 </div>
                 <input
                   placeholder="Cue / señal del director"
                   value={cuesInput}
                   onChange={(e) => setCuesInput(e.target.value)}
-                  style={inputLightStyle}
+                  style={palette.inputStyle}
                 />
                 <button
                   type="submit"
