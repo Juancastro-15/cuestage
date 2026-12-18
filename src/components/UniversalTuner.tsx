@@ -8,6 +8,12 @@ import {
   type TunerReading,
 } from '@/lib/tuner';
 
+export type TunerThemeMode = 'light' | 'dark' | 'system';
+
+interface UniversalTunerProps {
+  theme?: TunerThemeMode;
+}
+
 const INSTRUMENT_PRESETS: Record<string, { label: string; notes: string[] }> = {
   chromatic: { label: 'Cromático (Todos)', notes: [] },
   guitar: { label: 'Guitarra (E estándar)', notes: ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'] },
@@ -43,7 +49,8 @@ function noteLabelToFrequency(label: string, a4 = 440): number | null {
   return a4 * Math.pow(2, (midi - 69) / 12);
 }
 
-export function UniversalTuner() {
+export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
+  const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>('light');
   const [listening, setListening] = useState(false);
   const [a4, setA4] = useState(440);
   const [preset, setPreset] = useState<keyof typeof INSTRUMENT_PRESETS>('chromatic');
@@ -62,6 +69,51 @@ export function UniversalTuner() {
   const toneCtxRef = useRef<AudioContext | null>(null);
   const toneOscRef = useRef<OscillatorNode | null>(null);
   const toneGainRef = useRef<GainNode | null>(null);
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemTheme(mq.matches ? 'dark' : 'light');
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [theme]);
+
+  const isDark = (theme === 'system' ? systemTheme : theme) === 'dark';
+
+  const palette = isDark
+    ? {
+        cardBg: '#0b1120',
+        cardBorder: '#1e293b',
+        text: '#f8fafc',
+        muted: '#94a3b8',
+        surface: '#0f172a',
+        surfaceBorder: '#334155',
+        meterBg: '#1e293b',
+        idleNote: '#475569',
+        inTune: '#34d399',
+        needle: '#818cf8',
+        toneActiveBg: 'rgba(245, 158, 11, 0.2)',
+        toneActiveText: '#fde68a',
+        toneActiveBorder: '#f59e0b',
+        errorText: '#f87171',
+      }
+    : {
+        cardBg: '#ffffff',
+        cardBorder: '#e2e8f0',
+        text: '#0f172a',
+        muted: '#64748b',
+        surface: '#f8fafc',
+        surfaceBorder: '#cbd5e1',
+        meterBg: '#e2e8f0',
+        idleNote: '#94a3b8',
+        inTune: '#16a34a',
+        needle: '#4f46e5',
+        toneActiveBg: '#fef3c7',
+        toneActiveText: '#92400e',
+        toneActiveBorder: '#f59e0b',
+        errorText: '#dc2626',
+      };
 
   useEffect(() => {
     a4Ref.current = a4;
@@ -207,11 +259,11 @@ export function UniversalTuner() {
   return (
     <section
       style={{
-        backgroundColor: '#0b1120',
-        border: '1px solid #1e293b',
+        backgroundColor: palette.cardBg,
+        border: `1px solid ${palette.cardBorder}`,
         borderRadius: '16px',
         padding: '20px',
-        color: '#f8fafc',
+        color: palette.text,
         display: 'flex',
         flexDirection: 'column',
         gap: '16px',
@@ -228,7 +280,7 @@ export function UniversalTuner() {
       >
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Afinador Universal</h2>
-          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+          <p style={{ margin: '2px 0 0', fontSize: '12px', color: palette.muted }}>
             Modo cromático · Cualquier instrumento
           </p>
         </div>
@@ -260,14 +312,14 @@ export function UniversalTuner() {
         }}
       >
         <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <span style={{ color: '#94a3b8' }}>Referencia (guía)</span>
+          <span style={{ color: palette.muted }}>Referencia (guía)</span>
           <select
             value={preset}
             onChange={(e) => setPreset(e.target.value as keyof typeof INSTRUMENT_PRESETS)}
             style={{
-              backgroundColor: '#0f172a',
-              color: '#f8fafc',
-              border: '1px solid #334155',
+              backgroundColor: palette.surface,
+              color: palette.text,
+              border: `1px solid ${palette.surfaceBorder}`,
               borderRadius: '10px',
               padding: '9px 12px',
               fontSize: '13px',
@@ -282,14 +334,14 @@ export function UniversalTuner() {
         </label>
 
         <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <span style={{ color: '#94a3b8' }}>Calibración A4: {a4} Hz</span>
+          <span style={{ color: palette.muted }}>Calibración A4: {a4} Hz</span>
           <input
             type="range"
             min={430}
             max={450}
             value={a4}
             onChange={(e) => setA4(Number(e.target.value))}
-            style={{ accentColor: '#6366f1', cursor: 'pointer' }}
+            style={{ accentColor: palette.needle, cursor: 'pointer' }}
           />
         </label>
       </div>
@@ -301,7 +353,7 @@ export function UniversalTuner() {
             alignItems: 'center',
             justifyContent: 'space-between',
             fontSize: '12px',
-            color: '#94a3b8',
+            color: palette.muted,
           }}
         >
           <span>Tonos de referencia (toca para escuchar)</span>
@@ -312,7 +364,7 @@ export function UniversalTuner() {
               style={{
                 background: 'none',
                 border: 'none',
-                color: '#fcd34d',
+                color: palette.toneActiveText,
                 fontWeight: 700,
                 cursor: 'pointer',
                 padding: 0,
@@ -332,9 +384,9 @@ export function UniversalTuner() {
                 type="button"
                 onClick={() => toggleReferenceTone(n)}
                 style={{
-                  backgroundColor: isPlaying ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
-                  color: isPlaying ? '#fde68a' : '#e2e8f0',
-                  border: isPlaying ? '1px solid #f59e0b' : '1px solid #334155',
+                  backgroundColor: isPlaying ? palette.toneActiveBg : palette.surface,
+                  color: isPlaying ? palette.toneActiveText : palette.text,
+                  border: `1px solid ${isPlaying ? palette.toneActiveBorder : palette.surfaceBorder}`,
                   borderRadius: '8px',
                   padding: '6px 10px',
                   fontSize: '12px',
@@ -351,8 +403,8 @@ export function UniversalTuner() {
 
       <div
         style={{
-          backgroundColor: '#0f172a',
-          border: '1px solid #1e293b',
+          backgroundColor: palette.surface,
+          border: `1px solid ${palette.cardBorder}`,
           borderRadius: '14px',
           padding: '20px',
           textAlign: 'center',
@@ -364,17 +416,17 @@ export function UniversalTuner() {
         <div style={{ fontSize: '48px', fontWeight: 800, lineHeight: 1 }}>
           {reading ? (
             <>
-              <span style={{ color: inTune ? '#34d399' : '#ffffff' }}>{reading.note}</span>
-              <span style={{ fontSize: '22px', color: '#94a3b8', marginLeft: '4px' }}>
+              <span style={{ color: inTune ? palette.inTune : palette.text }}>{reading.note}</span>
+              <span style={{ fontSize: '22px', color: palette.muted, marginLeft: '4px' }}>
                 {reading.octave}
               </span>
             </>
           ) : (
-            <span style={{ color: '#475569' }}>--</span>
+            <span style={{ color: palette.idleNote }}>--</span>
           )}
         </div>
 
-        <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+        <div style={{ fontSize: '12px', color: palette.muted }}>
           {reading
             ? `${reading.frequency.toFixed(1)} Hz · ${reading.cents >= 0 ? '+' : ''}${reading.cents.toFixed(0)} cents`
             : 'Toca una nota o cuerda cerca del micrófono'}
@@ -386,7 +438,7 @@ export function UniversalTuner() {
             height: '12px',
             width: '100%',
             borderRadius: '999px',
-            backgroundColor: '#1e293b',
+            backgroundColor: palette.meterBg,
             overflow: 'hidden',
           }}
         >
@@ -397,7 +449,8 @@ export function UniversalTuner() {
               left: '50%',
               width: '2px',
               transform: 'translateX(-50%)',
-              backgroundColor: 'rgba(52, 211, 153, 0.75)',
+              backgroundColor: palette.inTune,
+              opacity: 0.75,
             }}
           />
           <div
@@ -409,7 +462,7 @@ export function UniversalTuner() {
               borderRadius: '999px',
               transform: 'translateX(-50%)',
               left: `${needlePercent}%`,
-              backgroundColor: inTune ? '#34d399' : '#818cf8',
+              backgroundColor: inTune ? palette.inTune : palette.needle,
               transition: 'left 75ms linear',
             }}
           />
@@ -417,7 +470,9 @@ export function UniversalTuner() {
       </div>
 
       {error && (
-        <p style={{ margin: 0, fontSize: '13px', color: '#f87171', fontWeight: 600 }}>{error}</p>
+        <p style={{ margin: 0, fontSize: '13px', color: palette.errorText, fontWeight: 600 }}>
+          {error}
+        </p>
       )}
     </section>
   );
