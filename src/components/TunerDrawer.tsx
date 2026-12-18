@@ -1,50 +1,147 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { UniversalTuner } from '@/components/UniversalTuner';
 
-export function TunerDrawer() {
+interface TunerDrawerProps {
+  variant?: 'light' | 'dark';
+}
+
+export function TunerDrawer({ variant = 'light' }: TunerDrawerProps) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
+
+  const triggerStyle: React.CSSProperties =
+    variant === 'dark'
+      ? {
+          backgroundColor: '#18181b',
+          color: '#fde047',
+          border: '1px solid #3f3f46',
+          padding: '10px 14px',
+          borderRadius: '10px',
+          cursor: 'pointer',
+          fontWeight: 700,
+          fontSize: '13px',
+          lineHeight: 1.2,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          whiteSpace: 'nowrap',
+        }
+      : {
+          backgroundColor: '#f0fdf4',
+          color: '#166534',
+          border: '1px solid #bbf7d0',
+          padding: '10px 14px',
+          borderRadius: '9px',
+          cursor: 'pointer',
+          fontWeight: 700,
+          fontSize: '13px',
+          lineHeight: 1.2,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          whiteSpace: 'nowrap',
+        };
+
+  const modalContent = open ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Afinador universal"
+      onClick={() => setOpen(false)}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9999,
+        backgroundColor: 'rgba(2, 6, 23, 0.78)',
+        backdropFilter: 'blur(4px)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '16px',
+        overflowY: 'auto',
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '640px',
+          backgroundColor: '#090d16',
+          border: '1px solid #1e293b',
+          borderRadius: '20px',
+          padding: '18px',
+          boxShadow: '0 25px 70px rgba(0, 0, 0, 0.65)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '12px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <Link
+            href="/tuner"
+            style={{
+              color: '#818cf8',
+              fontSize: '13px',
+              fontWeight: 600,
+              textDecoration: 'none',
+            }}
+          >
+            Abrir pantalla completa →
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            style={{
+              backgroundColor: '#1e293b',
+              color: '#e2e8f0',
+              border: '1px solid #334155',
+              borderRadius: '8px',
+              padding: '6px 12px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Cerrar
+          </button>
+        </div>
+
+        <UniversalTuner />
+      </div>
+    </div>
+  ) : null;
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 transition-colors"
-      >
-        <span>Afinador</span>
+      <button type="button" onClick={() => setOpen(true)} style={triggerStyle}>
+        Afinador
       </button>
-
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-3 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Afinador universal"
-        >
-          <div className="w-full max-w-xl space-y-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <Link
-                href="/tuner"
-                className="text-xs text-indigo-400 hover:underline"
-              >
-                Abrir pantalla completa
-              </Link>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                Cerrar
-              </button>
-            </div>
-
-            <UniversalTuner />
-          </div>
-        </div>
-      )}
+      {mounted && modalContent ? createPortal(modalContent, document.body) : null}
     </>
   );
 }

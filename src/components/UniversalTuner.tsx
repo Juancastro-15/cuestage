@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   detectPitchAutocorrelation,
   frequencyToNote,
@@ -81,7 +81,7 @@ export function UniversalTuner() {
       toneGainRef.current?.disconnect();
       toneCtxRef.current?.close().catch(() => {});
     } catch {
-      // Ignorar si el oscilador ya estaba detenido
+      // Ignorar si ya estaba detenido
     }
     toneOscRef.current = null;
     toneGainRef.current = null;
@@ -205,30 +205,73 @@ export function UniversalTuner() {
   const needlePercent = ((cents + 50) / 100) * 100;
 
   return (
-    <section className="rounded-2xl border border-slate-800 bg-slate-950 p-5 text-slate-100 space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section
+      style={{
+        backgroundColor: '#0b1120',
+        border: '1px solid #1e293b',
+        borderRadius: '16px',
+        padding: '20px',
+        color: '#f8fafc',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '16px',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+        }}
+      >
         <div>
-          <h2 className="text-lg font-semibold">Afinador Universal</h2>
-          <p className="text-xs text-slate-400">Modo cromático · Cualquier instrumento</p>
+          <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Afinador Universal</h2>
+          <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#94a3b8' }}>
+            Modo cromático · Cualquier instrumento
+          </p>
         </div>
+
         <button
           type="button"
           onClick={listening ? stopTuner : startTuner}
-          className={`rounded-xl px-4 py-2 text-sm font-semibold ${
-            listening ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
-          }`}
+          style={{
+            backgroundColor: listening ? '#dc2626' : '#4f46e5',
+            color: '#ffffff',
+            border: 'none',
+            borderRadius: '10px',
+            padding: '10px 14px',
+            fontSize: '13px',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
         >
           {listening ? 'Detener micrófono' : 'Activar micrófono'}
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-        <label className="flex flex-col gap-1">
-          <span className="text-slate-400">Referencia (guía)</span>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: '12px',
+          fontSize: '13px',
+        }}
+      >
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <span style={{ color: '#94a3b8' }}>Referencia (guía)</span>
           <select
             value={preset}
             onChange={(e) => setPreset(e.target.value as keyof typeof INSTRUMENT_PRESETS)}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2"
+            style={{
+              backgroundColor: '#0f172a',
+              color: '#f8fafc',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '9px 12px',
+              fontSize: '13px',
+            }}
           >
             {Object.entries(INSTRUMENT_PRESETS).map(([key, item]) => (
               <option key={key} value={key}>
@@ -238,33 +281,49 @@ export function UniversalTuner() {
           </select>
         </label>
 
-        <label className="flex flex-col gap-1">
-          <span className="text-slate-400">Calibración A4: {a4} Hz</span>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <span style={{ color: '#94a3b8' }}>Calibración A4: {a4} Hz</span>
           <input
             type="range"
             min={430}
             max={450}
             value={a4}
             onChange={(e) => setA4(Number(e.target.value))}
-            className="accent-indigo-500"
+            style={{ accentColor: '#6366f1', cursor: 'pointer' }}
           />
         </label>
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs text-slate-400">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '12px',
+            color: '#94a3b8',
+          }}
+        >
           <span>Tonos de referencia (toca para escuchar)</span>
           {activeTone && (
             <button
               type="button"
               onClick={stopTone}
-              className="text-amber-300 hover:underline"
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#fcd34d',
+                fontWeight: 700,
+                cursor: 'pointer',
+                padding: 0,
+              }}
             >
               Detener {activeTone}
             </button>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {referenceNotes.map((n) => {
             const isPlaying = activeTone === n;
             return (
@@ -272,11 +331,16 @@ export function UniversalTuner() {
                 key={n}
                 type="button"
                 onClick={() => toggleReferenceTone(n)}
-                className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                  isPlaying
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
-                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
-                }`}
+                style={{
+                  backgroundColor: isPlaying ? 'rgba(245, 158, 11, 0.2)' : '#0f172a',
+                  color: isPlaying ? '#fde68a' : '#e2e8f0',
+                  border: isPlaying ? '1px solid #f59e0b' : '1px solid #334155',
+                  borderRadius: '8px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: isPlaying ? 700 : 500,
+                  cursor: 'pointer',
+                }}
               >
                 {n}
               </button>
@@ -285,36 +349,76 @@ export function UniversalTuner() {
         </div>
       </div>
 
-      <div className="rounded-xl bg-slate-900/80 p-5 text-center space-y-3">
-        <div className="text-5xl font-bold tracking-tight">
+      <div
+        style={{
+          backgroundColor: '#0f172a',
+          border: '1px solid #1e293b',
+          borderRadius: '14px',
+          padding: '20px',
+          textAlign: 'center',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '10px',
+        }}
+      >
+        <div style={{ fontSize: '48px', fontWeight: 800, lineHeight: 1 }}>
           {reading ? (
             <>
-              <span className={inTune ? 'text-emerald-400' : 'text-white'}>{reading.note}</span>
-              <span className="text-2xl text-slate-400 ml-1">{reading.octave}</span>
+              <span style={{ color: inTune ? '#34d399' : '#ffffff' }}>{reading.note}</span>
+              <span style={{ fontSize: '22px', color: '#94a3b8', marginLeft: '4px' }}>
+                {reading.octave}
+              </span>
             </>
           ) : (
-            <span className="text-slate-600">--</span>
+            <span style={{ color: '#475569' }}>--</span>
           )}
         </div>
 
-        <div className="text-xs text-slate-400">
+        <div style={{ fontSize: '12px', color: '#94a3b8' }}>
           {reading
             ? `${reading.frequency.toFixed(1)} Hz · ${reading.cents >= 0 ? '+' : ''}${reading.cents.toFixed(0)} cents`
             : 'Toca una nota o cuerda cerca del micrófono'}
         </div>
 
-        <div className="relative h-3 w-full rounded-full bg-slate-800 overflow-hidden">
-          <div className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-emerald-400/70" />
+        <div
+          style={{
+            position: 'relative',
+            height: '12px',
+            width: '100%',
+            borderRadius: '999px',
+            backgroundColor: '#1e293b',
+            overflow: 'hidden',
+          }}
+        >
           <div
-            className={`absolute top-0 h-3 w-3 -translate-x-1/2 rounded-full transition-all duration-75 ${
-              inTune ? 'bg-emerald-400' : 'bg-indigo-400'
-            }`}
-            style={{ left: `${needlePercent}%` }}
+            style={{
+              position: 'absolute',
+              insetBlock: 0,
+              left: '50%',
+              width: '2px',
+              transform: 'translateX(-50%)',
+              backgroundColor: 'rgba(52, 211, 153, 0.75)',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              width: '12px',
+              height: '12px',
+              borderRadius: '999px',
+              transform: 'translateX(-50%)',
+              left: `${needlePercent}%`,
+              backgroundColor: inTune ? '#34d399' : '#818cf8',
+              transition: 'left 75ms linear',
+            }}
           />
         </div>
       </div>
 
-      {error && <p className="text-sm text-rose-400">{error}</p>}
+      {error && (
+        <p style={{ margin: 0, fontSize: '13px', color: '#f87171', fontWeight: 600 }}>{error}</p>
+      )}
     </section>
   );
 }

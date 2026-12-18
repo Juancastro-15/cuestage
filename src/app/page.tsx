@@ -839,7 +839,8 @@ export default function CueStageHomePage() {
               </button>
             </div>
 
-            <TunerDrawer />
+            <TunerDrawer variant="dark" />
+
 
             <button
               type="button"
@@ -1082,8 +1083,8 @@ export default function CueStageHomePage() {
               </button>
             )}
 
-            <TunerDrawer />
-
+            <TunerDrawer variant="light" />
+            
             <button
               type="button"
               onClick={() => setStageMode(true)}
