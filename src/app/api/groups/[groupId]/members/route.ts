@@ -1,109 +1,150 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
 
-const updateRoleSchema = z.object({
-  member_user_id: z.string().uuid(),
-  role: z.enum(['director', 'musico']),
+const patchGroupSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  rotate_invite_code: z.boolean().optional(),
 });
 
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ groupId: string }> }
 ) {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+    }
+
+    const { groupId } = await context.params;
+
+    const [membership] = await sql`
+      SELECT role FROM group_members
+      WHERE group_id = ${groupId} AND user_id = ${user.id}
+      LIMIT 1
+    `;
+    if (!membership) {
+      return NextResponse.json({ error: 'No perteneces a este grupo' }, { status: 403 });
+    }
+
+    const [group] = await sql`
+      SELECT id, name, invite_code, created_by
+      FROM groups
+      WHERE id = ${groupId}
+      LIMIT 1
+    `;
+    if (!group) {
+      return NextResponse.json({ error: 'Grupo no encontrado' }, { status: 404 });
+    }
+
+    return NextResponse.json({ group, myRole: membership.role });
+  } catch (error) {
+    console.error('GET /api/groups/[groupId]:', error);
+    return NextResponse.json({ error: 'Error al cargar grupo' }, { status: 500 });
   }
-
-  const { groupId } = await context.params;
-
-  const [membership] = await sql`
-    SELECT role FROM group_members
-    WHERE group_id = ${groupId} AND user_id = ${user.id}
-    LIMIT 1
-  `;
-  if (!membership) {
-    return NextResponse.json({ error: 'No perteneces a este grupo' }, { status: 403 });
-  }
-
-  const members = await sql`
-    SELECT
-      gm.user_id,
-      u.name,
-      u.email,
-      gm.role,
-      gm.joined_at
-    FROM group_members gm
-    INNER JOIN users u ON u.id = gm.user_id
-    WHERE gm.group_id = ${groupId}
-    ORDER BY
-      CASE WHEN gm.role = 'director' THEN 0 ELSE 1 END,
-      u.name ASC
-  `;
-
-  return NextResponse.json({ members, myRole: membership.role });
 }
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ groupId: string }> }
 ) {
-  const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
-  }
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+    }
 
-  const { groupId } = await context.params;
+    const { groupId } = await context.params;
 
-  const [actorMembership] = await sql`
-    SELECT role FROM group_members
-    WHERE group_id = ${groupId} AND user_id = ${user.id}
-    LIMIT 1
-  `;
-
-  if (!actorMembership || actorMembership.role !== 'director') {
-    return NextResponse.json(
-      { error: 'Solo un director del grupo puede asignar roles' },
-      { status: 403 }
-    );
-  }
-
-  const body = await request.json();
-  const parsed = updateRoleSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 });
-  }
-
-  const { member_user_id, role } = parsed.data;
-
-  // Evitar dejar al grupo sin ningún director
-  if (role === 'musico') {
-    const [target] = await sql`
+    const [actor] = await sql`
       SELECT role FROM group_members
-      WHERE group_id = ${groupId} AND user_id = ${member_user_id}
+      WHERE group_id = ${groupId} AND user_id = ${user.id}
       LIMIT 1
     `;
-    if (target?.role === 'director') {
-      const [dirCount] = await sql`
-        SELECT COUNT(*)::int AS total FROM group_members
-        WHERE group_id = ${groupId} AND role = 'director'
-      `;
-      if ((dirCount?.total ?? 0) <= 1) {
-        return NextResponse.json(
-          { error: 'El grupo debe tener al menos un director' },
-          { status: 400 }
-        );
-      }
+    if (!actor || actor.role !== 'director') {
+      return NextResponse.json(
+        { error: 'Solo un director puede modificar el grupo' },
+        { status: 403 }
+      );
     }
+
+    const body = await request.json().catch(() => null);
+    const parsed = patchGroupSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Datos inválidos', details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const [current] = await sql`
+      SELECT id, name, invite_code
+      FROM groups
+      WHERE id = ${groupId}
+      LIMIT 1
+    `;
+    if (!current) {
+      return NextResponse.json({ error: 'Grupo no encontrado' }, { status: 404 });
+    }
+
+    const nextName = parsed.data.name ?? current.name;
+    const nextCode = parsed.data.rotate_invite_code
+      ? `CUE-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+      : current.invite_code;
+
+    const [updated] = await sql`
+      UPDATE groups
+      SET name = ${nextName}, invite_code = ${nextCode}
+      WHERE id = ${groupId}
+      RETURNING id, name, invite_code
+    `;
+
+    return NextResponse.json({ group: updated });
+  } catch (error) {
+    console.error('PATCH /api/groups/[groupId]:', error);
+    return NextResponse.json({ error: 'Error al actualizar el grupo' }, { status: 500 });
   }
+}
 
-  await sql`
-    UPDATE group_members
-    SET role = ${role}
-    WHERE group_id = ${groupId} AND user_id = ${member_user_id}
-  `;
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ groupId: string }> }
+) {
+  try {
+    const user = await getSessionUser();
+    if (!user) {
+      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+    }
 
-  return NextResponse.json({ ok: true });
+    const { groupId } = await context.params;
+
+    const [actor] = await sql`
+      SELECT role FROM group_members
+      WHERE group_id = ${groupId} AND user_id = ${user.id}
+      LIMIT 1
+    `;
+    if (!actor || actor.role !== 'director') {
+      return NextResponse.json(
+        { error: 'Solo un director puede eliminar el grupo' },
+        { status: 403 }
+      );
+    }
+
+    const [deleted] = await sql`
+      DELETE FROM groups
+      WHERE id = ${groupId}
+      RETURNING id
+    `;
+    if (!deleted) {
+      return NextResponse.json({ error: 'Grupo no encontrado' }, { status: 404 });
+    }
+
+    return NextResponse.json({ deletedId: deleted.id });
+  } catch (error) {
+    console.error('DELETE /api/groups/[groupId]:', error);
+    return NextResponse.json({ error: 'Error al eliminar el grupo' }, { status: 500 });
+  }
 }

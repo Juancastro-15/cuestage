@@ -97,6 +97,36 @@ const DEFAULT_EVENT_META: EventMeta = {
   rehearsals: [],
 };
 
+function CueStageBrandMark({ dark }: { dark: boolean }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+      <svg width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#2563eb" />
+        <path
+          d="M11 24.5V12.2L24.5 9.5V21.5"
+          stroke="#ffffff"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle cx="9.5" cy="24.5" r="3" fill="#ffffff" />
+        <circle cx="23" cy="21.5" r="3" fill="#f59e0b" />
+      </svg>
+      <span
+        style={{
+          fontSize: '19px',
+          fontWeight: 800,
+          letterSpacing: '-0.03em',
+          color: dark ? '#f8fafc' : '#0f172a',
+          lineHeight: 1,
+        }}
+      >
+        CueStage
+      </span>
+    </span>
+  );
+}
+
 function getThemePalette(theme: ResolvedTheme) {
   const isDark = theme === 'dark';
 
@@ -149,6 +179,9 @@ function getThemePalette(theme: ResolvedTheme) {
     errorBg: isDark ? '#450a0a' : '#fef2f2',
     errorBorder: isDark ? '#991b1b' : '#fecaca',
     errorText: isDark ? '#fca5a5' : '#b91c1c',
+    dangerBg: isDark ? '#450a0a' : '#fef2f2',
+    dangerBorder: isDark ? '#7f1d1d' : '#fecaca',
+    dangerText: isDark ? '#fca5a5' : '#b91c1c',
     cueBg: isDark ? '#292104' : '#fffbeb',
     cueBorder: isDark ? '#854d0e' : '#fde68a',
     cueText: isDark ? '#fef08a' : '#92400e',
@@ -170,6 +203,7 @@ export default function CueStageHomePage() {
 
   const [activeNav, setActiveNav] = useState<NavSection>('eventos');
   const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isReviewer, setIsReviewer] = useState<boolean>(false);
@@ -186,6 +220,7 @@ export default function CueStageHomePage() {
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [members, setMembers] = useState<GroupMemberItem[]>([]);
   const [newGroupName, setNewGroupName] = useState<string>('');
+  const [renameGroupName, setRenameGroupName] = useState<string>('');
   const [joinCodeInput, setJoinCodeInput] = useState<string>('');
   const [groupFeedback, setGroupFeedback] = useState<string>('');
 
@@ -195,6 +230,19 @@ export default function CueStageHomePage() {
   const [items, setItems] = useState<SetlistItemView[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [songs, setSongs] = useState<SongRecord[]>([]);
+
+  // Edición de evento activo
+  const [editingEvent, setEditingEvent] = useState<boolean>(false);
+  const [editEventName, setEditEventName] = useState<string>('');
+  const [editEventDate, setEditEventDate] = useState<string>('');
+  const [editEventTime, setEditEventTime] = useState<string>('08:00');
+  const [editEventLocation, setEditEventLocation] = useState<string>('Iglesia');
+
+  // Edición de ítem del setlist
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editItemKey, setEditItemKey] = useState<string>('');
+  const [editItemBpm, setEditItemBpm] = useState<string>('');
+  const [editItemCues, setEditItemCues] = useState<string>('');
 
   // Metadata local por evento (hora, lugar, estado, recordatorios, ensayos)
   const [eventMetaMap, setEventMetaMap] = useState<Record<string, EventMeta>>({});
@@ -219,7 +267,8 @@ export default function CueStageHomePage() {
   const [bpmOverrideInput, setBpmOverrideInput] = useState('');
   const [cuesInput, setCuesInput] = useState('');
 
-  // Formulario nueva canción ChordPro
+  // Formulario crear / editar canción ChordPro
+  const [editingSongId, setEditingSongId] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
   const [newOriginalKey, setNewOriginalKey] = useState('G');
@@ -307,6 +356,10 @@ export default function CueStageHomePage() {
     () => groups.find((g) => g.id === selectedGroupId) ?? null,
     [groups, selectedGroupId]
   );
+
+  useEffect(() => {
+    setRenameGroupName(activeGroup?.name ?? '');
+  }, [activeGroup?.id, activeGroup?.name]);
 
   const activeEvent = useMemo(
     () => setlists.find((sl) => sl.id === selectedSetlistId) ?? null,
@@ -421,12 +474,16 @@ export default function CueStageHomePage() {
     setLiveKeyOverride(null);
     setGroupFeedback('');
     setEventSubView('overview');
+    setEditingEvent(false);
+    setEditingItemId(null);
     await Promise.all([loadGroupContent(groupId), loadGroupMembers(groupId)]);
   }
 
   async function loadSetlistDetail(id: string) {
     setSelectedSetlistId(id);
     setLiveKeyOverride(null);
+    setEditingEvent(false);
+    setEditingItemId(null);
     const res = await fetch(`/api/setlists/${id}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
@@ -536,6 +593,7 @@ export default function CueStageHomePage() {
     setIsReviewer(false);
     setStageMode(false);
     setStageForceDark(false);
+    setSettingsOpen(false);
     setGroups([]);
     setSelectedGroupId('');
     setMembers([]);
@@ -564,6 +622,45 @@ export default function CueStageHomePage() {
     setNewGroupName('');
     setGroupFeedback(`Grupo "${data.group.name}" creado como Director`);
     await loadGroupsAndInit(data.group.id);
+  }
+
+  async function handleRenameGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedGroupId || !renameGroupName.trim() || !isDirector) return;
+    setGroupFeedback('');
+
+    const res = await fetch(`/api/groups/${selectedGroupId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: renameGroupName.trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo renombrar el grupo');
+      return;
+    }
+
+    setGroupFeedback('Nombre del grupo actualizado');
+    await loadGroupsAndInit(selectedGroupId);
+  }
+
+  async function handleRotateInviteCode() {
+    if (!selectedGroupId || !isDirector) return;
+    setGroupFeedback('');
+
+    const res = await fetch(`/api/groups/${selectedGroupId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rotate_invite_code: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo rotar el código');
+      return;
+    }
+
+    setGroupFeedback(`Nuevo código: ${data.group?.invite_code ?? 'actualizado'}`);
+    await loadGroupsAndInit(selectedGroupId);
   }
 
   async function handleJoinGroup(e: React.FormEvent) {
@@ -603,6 +700,25 @@ export default function CueStageHomePage() {
     }
 
     setGroupFeedback('Rol actualizado en el grupo');
+    await Promise.all([loadGroupMembers(selectedGroupId), loadGroupsAndInit(selectedGroupId)]);
+  }
+
+  async function handleRemoveMember(memberUserId: string, memberName: string) {
+    if (!selectedGroupId || !isDirector) return;
+    if (!window.confirm(`¿Quitar a ${memberName} del grupo?`)) return;
+    setGroupFeedback('');
+
+    const res = await fetch(
+      `/api/groups/${selectedGroupId}/members?memberUserId=${encodeURIComponent(memberUserId)}`,
+      { method: 'DELETE' }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setGroupFeedback(data.error || 'No se pudo quitar al miembro');
+      return;
+    }
+
+    setGroupFeedback(`${memberName} fue removido del grupo`);
     await Promise.all([loadGroupMembers(selectedGroupId), loadGroupsAndInit(selectedGroupId)]);
   }
 
@@ -661,6 +777,111 @@ export default function CueStageHomePage() {
     }
   }
 
+  function startEditingActiveEvent() {
+    if (!activeEvent) return;
+    setEditEventName(activeEvent.name);
+    setEditEventDate(activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : '');
+    setEditEventTime(activeEventMeta.time);
+    setEditEventLocation(activeEventMeta.location);
+    setEditingEvent(true);
+  }
+
+  async function handleSaveEventEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeEvent || !isDirector || !editEventName.trim()) return;
+
+    const res = await fetch(`/api/setlists/${activeEvent.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: editEventName.trim(),
+        event_date: editEventDate || null,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudo actualizar el evento');
+      return;
+    }
+
+    updateActiveEventMeta({
+      time: editEventTime || '08:00',
+      location: editEventLocation.trim() || 'Iglesia',
+    });
+    setEditingEvent(false);
+    setStatusMessage('Evento actualizado');
+    await loadGroupContent(selectedGroupId, activeEvent.id);
+  }
+
+  async function handleDuplicateEvent(ev: SetlistSummary) {
+    if (!isDirector || !selectedGroupId) return;
+
+    const detailRes = await fetch(`/api/setlists/${ev.id}`, { cache: 'no-store' });
+    const detail = detailRes.ok ? await detailRes.json() : { items: [] };
+
+    const createRes = await fetch('/api/setlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: `${ev.name} (Copia)`,
+        event_date: ev.event_date || null,
+        group_id: selectedGroupId,
+      }),
+    });
+
+    if (!createRes.ok) return;
+    const created = await createRes.json();
+    const newId = created.setlist.id as string;
+
+    const sourceMeta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[ev.id] ?? {}) };
+    setEventMetaMap((prev) => ({
+      ...prev,
+      [newId]: {
+        ...sourceMeta,
+        status: 'programado',
+      },
+    }));
+
+    for (const it of detail.items ?? []) {
+      await fetch(`/api/setlists/${newId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          song_id: it.song_id,
+          position: it.position,
+          target_key: it.effective_key !== it.original_key ? it.effective_key : null,
+          bpm_override: it.effective_bpm ?? null,
+          director_cues: it.director_cues ?? null,
+        }),
+      });
+    }
+
+    setStatusMessage(`Evento "${ev.name}" duplicado`);
+    await loadGroupContent(selectedGroupId, newId);
+  }
+
+  async function handleDeleteEvent(eventId: string) {
+    if (!isDirector || !selectedGroupId) return;
+    if (!window.confirm('¿Eliminar este evento y su setlist? Esta acción no se puede deshacer.')) return;
+
+    const res = await fetch(`/api/setlists/${eventId}`, { method: 'DELETE' });
+    const err = !res.ok ? await res.json().catch(() => ({})) : null;
+    if (!res.ok) {
+      setStatusMessage(err?.error || 'No se pudo eliminar el evento');
+      return;
+    }
+
+    setEventMetaMap((prev) => {
+      const next = { ...prev };
+      delete next[eventId];
+      return next;
+    });
+    setEditingEvent(false);
+    setStatusMessage('Evento eliminado');
+    await loadGroupContent(selectedGroupId);
+  }
+
   async function handleAddSongToSetlist(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSetlistId || !songToAddId || !isDirector) return;
@@ -688,9 +909,112 @@ export default function CueStageHomePage() {
     }
   }
 
-  async function handleCreateSong(e: React.FormEvent) {
+  async function handleRemoveItemFromEvent(itemId: string) {
+    if (!isDirector || !selectedSetlistId) return;
+    const res = await fetch(
+      `/api/setlists/${selectedSetlistId}?itemId=${encodeURIComponent(itemId)}`,
+      { method: 'DELETE' }
+    );
+    if (res.ok) {
+      setStatusMessage('Canción quitada del evento');
+      await Promise.all([
+        loadSetlistDetail(selectedSetlistId),
+        loadGroupContent(selectedGroupId, selectedSetlistId),
+      ]);
+    }
+  }
+
+  async function handleReorderItem(index: number, direction: -1 | 1) {
+    if (!isDirector || !selectedSetlistId) return;
+    const target = index + direction;
+    if (target < 0 || target >= items.length) return;
+
+    const reordered = [...items];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(target, 0, moved);
+    const mapped = reordered.map((it, i) => ({ ...it, position: i + 1 }));
+    setItems(mapped);
+    setSelectedIndex(target);
+
+    await fetch(`/api/setlists/${selectedSetlistId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_item_ids: mapped.map((it) => it.item_id) }),
+    });
+  }
+
+  function startEditingItem(item: SetlistItemView) {
+    setEditingItemId(item.item_id);
+    setEditItemKey(item.effective_key);
+    setEditItemBpm(item.effective_bpm ? String(item.effective_bpm) : '');
+    setEditItemCues(item.director_cues ?? '');
+  }
+
+  async function handleSaveItemEdit(itemId: string) {
+    if (!isDirector || !selectedSetlistId) return;
+    const res = await fetch(
+      `/api/setlists/${selectedSetlistId}?itemId=${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_key: editItemKey.trim() || null,
+          bpm_override: editItemBpm ? Number(editItemBpm) : null,
+          director_cues: editItemCues.trim() || null,
+        }),
+      }
+    );
+    if (res.ok) {
+      setEditingItemId(null);
+      setStatusMessage('Ajustes de la canción actualizados');
+      await loadSetlistDetail(selectedSetlistId);
+    }
+  }
+
+  function startEditingSong(song: SongRecord) {
+    setEditingSongId(song.id);
+    setNewTitle(song.title);
+    setNewArtist(song.artist ?? '');
+    setNewOriginalKey(song.original_key);
+    setNewBpm(song.bpm ? String(song.bpm) : '');
+    setNewChordPro(song.content_chordpro);
+    setShowNewSongForm(true);
+    setActiveNav('canciones');
+  }
+
+  function resetSongForm() {
+    setEditingSongId(null);
+    setNewTitle('');
+    setNewArtist('');
+    setNewOriginalKey('G');
+    setNewBpm('72');
+    setNewChordPro('[G]Aquí estamos [Em7]hoy\n[C]Rindiendo todo [D]el ser');
+  }
+
+  async function handleSubmitSongForm(e: React.FormEvent) {
     e.preventDefault();
     if (!newTitle.trim() || !newChordPro.trim() || !isDirector || !selectedGroupId) return;
+
+    if (editingSongId) {
+      const res = await fetch(`/api/songs/${editingSongId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newTitle.trim(),
+          artist: newArtist.trim() || null,
+          original_key: newOriginalKey,
+          bpm: newBpm ? Number(newBpm) : null,
+          content_chordpro: newChordPro,
+        }),
+      });
+      if (res.ok) {
+        resetSongForm();
+        setShowNewSongForm(false);
+        setStatusMessage('Canción actualizada en el repertorio');
+        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+      }
+      return;
+    }
 
     const res = await fetch('/api/songs', {
       method: 'POST',
@@ -707,12 +1031,23 @@ export default function CueStageHomePage() {
 
     if (res.ok) {
       const created = await res.json();
-      setNewTitle('');
-      setNewArtist('');
+      resetSongForm();
       setShowNewSongForm(false);
       setStatusMessage(`Canción "${created.song.title}" guardada`);
-      await loadGroupContent(selectedGroupId, selectedSetlistId);
+      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
       setSongToAddId(created.song.id);
+    }
+  }
+
+  async function handleDeleteSong(songId: string, title: string) {
+    if (!isDirector || !selectedGroupId) return;
+    if (!window.confirm(`¿Eliminar "${title}" del repertorio del grupo?`)) return;
+
+    const res = await fetch(`/api/songs/${songId}`, { method: 'DELETE' });
+    if (res.ok) {
+      if (editingSongId === songId) resetSongForm();
+      setStatusMessage(`Canción "${title}" eliminada`);
+      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
     }
   }
 
@@ -755,24 +1090,11 @@ export default function CueStageHomePage() {
             padding: '28px',
           }}
         >
-          <div
-            style={{
-              display: 'inline-block',
-              fontSize: '11px',
-              fontWeight: 800,
-              letterSpacing: '0.1em',
-              color: palette.pillText,
-              backgroundColor: palette.pillBg,
-              border: `1px solid ${palette.pillBorder}`,
-              padding: '4px 10px',
-              borderRadius: '999px',
-              marginBottom: '12px',
-            }}
-          >
-            CUESTAGE · LIVE & REHEARSAL
+          <div style={{ marginBottom: '14px' }}>
+            <CueStageBrandMark dark={palette.isDark} />
           </div>
 
-          <h1 style={{ margin: '0 0 6px', fontSize: '26px', fontWeight: 800 }}>
+          <h1 style={{ margin: '0 0 6px', fontSize: '24px', fontWeight: 800 }}>
             {isRegister ? 'Crear cuenta' : 'Iniciar sesión'}
           </h1>
           <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
@@ -1192,7 +1514,6 @@ export default function CueStageHomePage() {
     { id: 'grupos', label: 'Grupos', short: 'GR' },
   ];
 
-  // App principal con Rail Lateral + Eventos / Setlist
   return (
     <div
       style={{
@@ -1206,7 +1527,7 @@ export default function CueStageHomePage() {
       {/* Rail lateral */}
       <aside
         style={{
-          width: '220px',
+          width: '232px',
           flexShrink: 0,
           backgroundColor: palette.railBg,
           borderRight: `1px solid ${palette.borderColor}`,
@@ -1215,12 +1536,15 @@ export default function CueStageHomePage() {
           flexDirection: 'column',
           justifyContent: 'space-between',
           gap: '20px',
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ padding: '0 8px' }}>
-            <div style={{ fontSize: '20px', fontWeight: 800, letterSpacing: '-0.02em' }}>CueStage</div>
-            <div style={{ fontSize: '11px', color: palette.textSecondary, marginTop: '2px' }}>
+          <div style={{ padding: '0 6px' }}>
+            <CueStageBrandMark dark={palette.isDark} />
+            <div style={{ fontSize: '11px', color: palette.textSecondary, marginTop: '6px' }}>
               {activeGroup ? activeGroup.name : 'Sin grupo'}
             </div>
           </div>
@@ -1271,7 +1595,27 @@ export default function CueStageHomePage() {
 
           <div style={{ borderTop: `1px solid ${palette.borderColor}`, paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <TunerDrawer variant={resolvedTheme} theme={resolvedTheme} />
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              style={{
+                backgroundColor: palette.secondaryBtnBg,
+                color: palette.textPrimary,
+                border: `1px solid ${palette.secondaryBtnBorder}`,
+                padding: '10px 14px',
+                borderRadius: '9px',
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '13px',
+                textAlign: 'left',
+              }}
+            >
+              Ajustes
+            </button>
             <SettingsModal
+              hideTrigger
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
               theme={resolvedTheme}
               settings={settings}
               userEmail={user.email}
@@ -1330,11 +1674,7 @@ export default function CueStageHomePage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>
                 {activeNav === 'inicio' && 'Inicio'}
-                {activeNav === 'eventos' && (
-                  <>
-                    Eventos{activeEvent ? ` > ${activeEvent.name}` : ''}
-                  </>
-                )}
+                {activeNav === 'eventos' && <>Eventos{activeEvent ? ` > ${activeEvent.name}` : ''}</>}
                 {activeNav === 'canciones' && 'Canciones y Biblioteca'}
                 {activeNav === 'grupos' && 'Grupos y roles'}
               </span>
@@ -1389,6 +1729,7 @@ export default function CueStageHomePage() {
                 <button
                   type="button"
                   onClick={() => {
+                    resetSongForm();
                     setActiveNav('canciones');
                     setShowNewSongForm((v) => !v);
                   }}
@@ -1435,7 +1776,7 @@ export default function CueStageHomePage() {
                 </h2>
                 <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
                   {activeEvent
-                    ? `${activeEvent.event_date ?? 'Sin fecha'} · ${activeEventMeta.time} · ${activeEventMeta.location} · ${items.length} canciones en el setlist`
+                    ? `${activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'} · ${activeEventMeta.time} · ${activeEventMeta.location} · ${items.length} canciones en el setlist`
                     : 'Crea un evento en la pestaña Eventos para organizar su setlist, recordatorios y ensayos.'}
                 </p>
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
@@ -1485,10 +1826,9 @@ export default function CueStageHomePage() {
             </div>
           )}
 
-          {/* SECCIÓN: EVENTOS (contiene el Setlist) */}
+          {/* SECCIÓN: EVENTOS */}
           {activeNav === 'eventos' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '280px minmax(0, 1fr)', gap: '20px', alignItems: 'start' }}>
-              {/* Lista de eventos */}
+            <div style={{ display: 'grid', gridTemplateColumns: '290px minmax(0, 1fr)', gap: '20px', alignItems: 'start' }}>
               <aside style={{ ...palette.cardStyle, padding: '18px' }}>
                 <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: 800 }}>Eventos</h2>
 
@@ -1502,28 +1842,76 @@ export default function CueStageHomePage() {
                       const active = ev.id === selectedSetlistId;
                       const meta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[ev.id] ?? {}) };
                       return (
-                        <button
+                        <div
                           key={ev.id}
-                          type="button"
-                          onClick={() => {
-                            setEventSubView('overview');
-                            loadSetlistDetail(ev.id);
-                          }}
                           style={{
-                            textAlign: 'left',
-                            padding: '11px 13px',
                             borderRadius: '10px',
                             border: active ? '1.5px solid #2563eb' : `1px solid ${palette.borderColor}`,
                             backgroundColor: active ? palette.activeSetlistBg : palette.subtleSurface,
-                            color: palette.textPrimary,
-                            cursor: 'pointer',
+                            padding: '10px 12px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
                           }}
                         >
-                          <div style={{ fontWeight: 700, fontSize: '14px' }}>{ev.name}</div>
-                          <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
-                            {ev.event_date ?? 'Sin fecha'} · {meta.time} · {ev.song_count} canciones
-                          </div>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEventSubView('overview');
+                              loadSetlistDetail(ev.id);
+                            }}
+                            style={{
+                              textAlign: 'left',
+                              background: 'transparent',
+                              border: 'none',
+                              padding: 0,
+                              color: palette.textPrimary,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, fontSize: '14px' }}>{ev.name}</div>
+                            <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
+                              {ev.event_date ? ev.event_date.slice(0, 10) : 'Sin fecha'} · {meta.time} · {ev.song_count} canciones
+                            </div>
+                          </button>
+
+                          {isDirector && (
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateEvent(ev)}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  padding: '4px 8px',
+                                  borderRadius: '6px',
+                                  border: `1px solid ${palette.secondaryBtnBorder}`,
+                                  backgroundColor: palette.secondaryBtnBg,
+                                  color: palette.textSecondary,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Duplicar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteEvent(ev.id)}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  padding: '4px 8px',
+                                  borderRadius: '6px',
+                                  border: `1px solid ${palette.dangerBorder}`,
+                                  backgroundColor: palette.dangerBg,
+                                  color: palette.dangerText,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Eliminar
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       );
                     })
                   )}
@@ -1590,7 +1978,6 @@ export default function CueStageHomePage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
                 {activeEvent ? (
                   <>
-                    {/* Banner superior del evento */}
                     <section
                       style={{
                         backgroundColor: palette.heroBannerBg,
@@ -1605,7 +1992,7 @@ export default function CueStageHomePage() {
                       }}
                     >
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px', flexWrap: 'wrap' }}>
                           <select
                             value={activeEventMeta.status}
                             onChange={(e) => updateActiveEventMeta({ status: e.target.value as EventStatus })}
@@ -1623,6 +2010,25 @@ export default function CueStageHomePage() {
                             <option value="en_vivo">En vivo</option>
                             <option value="finalizado">Finalizado</option>
                           </select>
+
+                          {isDirector && (
+                            <button
+                              type="button"
+                              onClick={() => (editingEvent ? setEditingEvent(false) : startEditingActiveEvent())}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                backgroundColor: palette.cardStyle.backgroundColor as string,
+                                color: palette.textPrimary,
+                                border: `1px solid ${palette.borderColor}`,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {editingEvent ? 'Cancelar edición' : 'Editar evento'}
+                            </button>
+                          )}
                         </div>
 
                         <h1 style={{ margin: '0 0 12px', fontSize: '30px', fontWeight: 800 }}>
@@ -1631,7 +2037,7 @@ export default function CueStageHomePage() {
 
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                           <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
-                            {activeEvent.event_date ?? 'Sin fecha'}
+                            {activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'}
                           </span>
                           <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
                             {activeEventMeta.time}
@@ -1676,6 +2082,51 @@ export default function CueStageHomePage() {
                       </div>
                     </section>
 
+                    {editingEvent && isDirector && (
+                      <form
+                        onSubmit={handleSaveEventEdit}
+                        style={{
+                          ...palette.cardStyle,
+                          padding: '18px',
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                          gap: '10px',
+                          alignItems: 'end',
+                        }}
+                      >
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Nombre</label>
+                          <input value={editEventName} onChange={(e) => setEditEventName(e.target.value)} required style={palette.inputStyle} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Fecha</label>
+                          <input type="date" value={editEventDate} onChange={(e) => setEditEventDate(e.target.value)} style={palette.inputStyle} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Hora</label>
+                          <input type="time" value={editEventTime} onChange={(e) => setEditEventTime(e.target.value)} style={palette.inputStyle} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>Lugar</label>
+                          <input value={editEventLocation} onChange={(e) => setEditEventLocation(e.target.value)} style={palette.inputStyle} />
+                        </div>
+                        <button
+                          type="submit"
+                          style={{
+                            backgroundColor: '#16a34a',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Guardar cambios
+                        </button>
+                      </form>
+                    )}
+
                     {eventSubView === 'overview' ? (
                       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(260px, 1fr)', gap: '18px', alignItems: 'start' }}>
                         {/* Setlist del evento */}
@@ -1707,37 +2158,47 @@ export default function CueStageHomePage() {
                           ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                               {items.map((item, idx) => (
-                                <button
+                                <div
                                   key={item.item_id}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedIndex(idx);
-                                    setLiveKeyOverride(null);
-                                    setEventSubView('setlist');
-                                  }}
                                   style={{
                                     display: 'flex',
                                     justifyContent: 'space-between',
                                     alignItems: 'center',
-                                    gap: '12px',
-                                    padding: '12px 14px',
+                                    gap: '10px',
+                                    padding: '11px 14px',
                                     borderRadius: '12px',
                                     border: `1px solid ${palette.borderColor}`,
                                     backgroundColor: palette.subtleSurface,
-                                    color: palette.textPrimary,
-                                    cursor: 'pointer',
-                                    textAlign: 'left',
+                                    flexWrap: 'wrap',
                                   }}
                                 >
-                                  <div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedIndex(idx);
+                                      setLiveKeyOverride(null);
+                                      setEventSubView('setlist');
+                                    }}
+                                    style={{
+                                      background: 'transparent',
+                                      border: 'none',
+                                      padding: 0,
+                                      color: palette.textPrimary,
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      flex: 1,
+                                      minWidth: '160px',
+                                    }}
+                                  >
                                     <div style={{ fontWeight: 700, fontSize: '14px' }}>
                                       {item.position}. {item.title}
                                     </div>
                                     <div style={{ fontSize: '12px', color: palette.textSecondary }}>
                                       {item.artist ?? 'Artista no especificado'}
                                     </div>
-                                  </div>
-                                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                                  </button>
+
+                                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                                     <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
                                       {item.effective_key}
                                     </span>
@@ -1746,8 +2207,38 @@ export default function CueStageHomePage() {
                                         {item.effective_bpm} BPM
                                       </span>
                                     )}
+                                    {isDirector && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={idx === 0}
+                                          onClick={() => handleReorderItem(idx, -1)}
+                                          title="Subir"
+                                          style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === 0 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                                        >
+                                          ↑
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={idx === items.length - 1}
+                                          onClick={() => handleReorderItem(idx, 1)}
+                                          title="Bajar"
+                                          style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === items.length - 1 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                                        >
+                                          ↓
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRemoveItemFromEvent(item.item_id)}
+                                          title="Quitar del evento"
+                                          style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
+                                        >
+                                          Quitar
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
-                                </button>
+                                </div>
                               ))}
                             </div>
                           )}
@@ -1814,7 +2305,20 @@ export default function CueStageHomePage() {
                             ) : (
                               <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 {activeEventMeta.reminders.map((r, i) => (
-                                  <li key={i}>{r}</li>
+                                  <li key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                    <span>{r}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActiveEventMeta({
+                                          reminders: activeEventMeta.reminders.filter((_, idx) => idx !== i),
+                                        })
+                                      }
+                                      style={{ border: 'none', background: 'transparent', color: palette.textSecondary, cursor: 'pointer', fontWeight: 700 }}
+                                    >
+                                      ×
+                                    </button>
+                                  </li>
                                 ))}
                               </ul>
                             )}
@@ -1848,7 +2352,20 @@ export default function CueStageHomePage() {
                             ) : (
                               <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '13px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 {activeEventMeta.rehearsals.map((r, i) => (
-                                  <li key={i}>{r}</li>
+                                  <li key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                                    <span>{r}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActiveEventMeta({
+                                          rehearsals: activeEventMeta.rehearsals.filter((_, idx) => idx !== i),
+                                        })
+                                      }
+                                      style={{ border: 'none', background: 'transparent', color: palette.textSecondary, cursor: 'pointer', fontWeight: 700 }}
+                                    >
+                                      ×
+                                    </button>
+                                  </li>
                                 ))}
                               </ul>
                             )}
@@ -1876,7 +2393,7 @@ export default function CueStageHomePage() {
                       </div>
                     ) : (
                       /* Vista Setlist / ChordPro */
-                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 290px', gap: '18px', alignItems: 'start' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 310px', gap: '18px', alignItems: 'start' }}>
                         <section style={{ ...palette.cardStyle, padding: '22px' }}>
                           {activeItem ? (
                             <>
@@ -1905,6 +2422,28 @@ export default function CueStageHomePage() {
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  {isDirector && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        editingItemId === activeItem.item_id
+                                          ? setEditingItemId(null)
+                                          : startEditingItem(activeItem)
+                                      }
+                                      style={{
+                                        padding: '7px 11px',
+                                        borderRadius: '8px',
+                                        border: `1px solid ${palette.secondaryBtnBorder}`,
+                                        backgroundColor: palette.secondaryBtnBg,
+                                        color: palette.textPrimary,
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      {editingItemId === activeItem.item_id ? 'Cancelar' : 'Editar ítem'}
+                                    </button>
+                                  )}
                                   {isDirector && selectedGroupId && activeSongRecord && !activeSongRecord.source_global_song_id && (
                                     <SubmitToLibraryModal
                                       groupId={selectedGroupId}
@@ -1935,6 +2474,32 @@ export default function CueStageHomePage() {
                                   </select>
                                 </div>
                               </div>
+
+                              {editingItemId === activeItem.item_id && isDirector && (
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: '110px 110px minmax(0, 1fr) auto',
+                                    gap: '8px',
+                                    padding: '12px',
+                                    borderRadius: '12px',
+                                    backgroundColor: palette.subtleSurface,
+                                    border: `1px solid ${palette.borderColor}`,
+                                    marginBottom: '16px',
+                                  }}
+                                >
+                                  <input value={editItemKey} onChange={(e) => setEditItemKey(e.target.value)} placeholder="Tono" style={palette.inputStyle} />
+                                  <input type="number" value={editItemBpm} onChange={(e) => setEditItemBpm(e.target.value)} placeholder="BPM" style={palette.inputStyle} />
+                                  <input value={editItemCues} onChange={(e) => setEditItemCues(e.target.value)} placeholder="Cue del director" style={palette.inputStyle} />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveItemEdit(activeItem.item_id)}
+                                    style={{ backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '9px', padding: '0 14px', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    Guardar
+                                  </button>
+                                </div>
+                              )}
 
                               {activeItem.director_cues && (
                                 <div
@@ -1973,31 +2538,71 @@ export default function CueStageHomePage() {
                             {items.map((item, idx) => {
                               const isCurrent = idx === selectedIndex;
                               return (
-                                <button
+                                <div
                                   key={item.item_id}
-                                  type="button"
-                                  onClick={() => {
-                                    setLiveKeyOverride(null);
-                                    setSelectedIndex(idx);
-                                  }}
                                   style={{
-                                    textAlign: 'left',
                                     padding: '10px 12px',
                                     borderRadius: '10px',
                                     border: isCurrent ? '1.5px solid #d97706' : `1px solid ${palette.borderColor}`,
                                     backgroundColor: isCurrent ? palette.activeItemBg : palette.subtleSurface,
                                     color: palette.textPrimary,
-                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '6px',
                                   }}
                                 >
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                                    <strong style={{ fontSize: '13px' }}>{item.position}. {item.title}</strong>
-                                    <span className="mono" style={{ color: palette.keyBadgeText, fontWeight: 800 }}>{item.effective_key}</span>
-                                  </div>
-                                  <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
-                                    {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
-                                  </div>
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLiveKeyOverride(null);
+                                      setSelectedIndex(idx);
+                                    }}
+                                    style={{
+                                      textAlign: 'left',
+                                      background: 'transparent',
+                                      border: 'none',
+                                      padding: 0,
+                                      color: 'inherit',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                                      <strong style={{ fontSize: '13px' }}>{item.position}. {item.title}</strong>
+                                      <span className="mono" style={{ color: palette.keyBadgeText, fontWeight: 800 }}>{item.effective_key}</span>
+                                    </div>
+                                    <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
+                                      {item.effective_bpm ? `${item.effective_bpm} BPM` : 'BPM libre'}
+                                    </div>
+                                  </button>
+
+                                  {isDirector && (
+                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => handleReorderItem(idx, -1)}
+                                        style={{ fontSize: '11px', padding: '3px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === 0 ? 'not-allowed' : 'pointer' }}
+                                      >
+                                        ↑
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === items.length - 1}
+                                        onClick={() => handleReorderItem(idx, 1)}
+                                        style={{ fontSize: '11px', padding: '3px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === items.length - 1 ? 'not-allowed' : 'pointer' }}
+                                      >
+                                        ↓
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveItemFromEvent(item.item_id)}
+                                        style={{ fontSize: '11px', padding: '3px 8px', borderRadius: '6px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer', fontWeight: 700 }}
+                                      >
+                                        Quitar
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               );
                             })}
                           </div>
@@ -2036,7 +2641,10 @@ export default function CueStageHomePage() {
                 {isDirector && (
                   <button
                     type="button"
-                    onClick={() => setShowNewSongForm((v) => !v)}
+                    onClick={() => {
+                      if (showNewSongForm) resetSongForm();
+                      setShowNewSongForm((v) => !v);
+                    }}
                     style={{
                       backgroundColor: '#4f46e5',
                       color: '#ffffff',
@@ -2054,7 +2662,7 @@ export default function CueStageHomePage() {
 
               {isDirector && showNewSongForm && (
                 <form
-                  onSubmit={handleCreateSong}
+                  onSubmit={handleSubmitSongForm}
                   style={{
                     ...palette.cardStyle,
                     padding: '18px',
@@ -2082,7 +2690,7 @@ export default function CueStageHomePage() {
                   />
                   <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                     <button type="submit" style={{ backgroundColor: '#4f46e5', color: '#ffffff', border: 'none', padding: '10px 16px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
-                      Guardar en repertorio
+                      {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
                     </button>
                     <button
                       type="button"
@@ -2104,13 +2712,44 @@ export default function CueStageHomePage() {
                 <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 800 }}>
                   Repertorio del grupo ({songs.length})
                 </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '10px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '10px' }}>
                   {songs.map((s) => (
-                    <div key={s.id} style={{ padding: '12px 14px', borderRadius: '12px', border: `1px solid ${palette.borderColor}`, backgroundColor: palette.subtleSurface }}>
-                      <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
-                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
-                        {s.artist ?? 'Sin artista'} · Tono {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
+                    <div
+                      key={s.id}
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '12px',
+                        border: `1px solid ${palette.borderColor}`,
+                        backgroundColor: palette.subtleSurface,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
+                        <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
+                          {s.artist ?? 'Sin artista'} · Tono {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
+                        </div>
                       </div>
+                      {isDirector && (
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => startEditingSong(s)}
+                            style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: 'pointer' }}
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSong(s.id, s.title)}
+                            style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer' }}
+                          >
+                            Eliminar
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2140,6 +2779,25 @@ export default function CueStageHomePage() {
                   </div>
                 </form>
 
+                {isDirector && activeGroup && (
+                  <form onSubmit={handleRenameGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>Renombrar grupo o rotar código</div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input value={renameGroupName} onChange={(e) => setRenameGroupName(e.target.value)} style={{ ...palette.inputStyle, flex: 1 }} />
+                      <button type="submit" style={{ backgroundColor: '#4f46e5', color: '#ffffff', border: 'none', padding: '9px 12px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                        Guardar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRotateInviteCode}
+                        style={{ backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, border: `1px solid ${palette.secondaryBtnBorder}`, padding: '9px 12px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Rotar código
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ fontSize: '13px', fontWeight: 700 }}>Unirse a un grupo con código (entras como Músico)</div>
                   <div style={{ display: 'flex', gap: '8px' }}>
@@ -2161,7 +2819,7 @@ export default function CueStageHomePage() {
                   {members.map((m) => {
                     const nextRole: UserRole = m.role === 'director' ? 'musico' : 'director';
                     return (
-                      <div key={m.user_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '9px 12px', borderRadius: '10px', backgroundColor: palette.subtleSurface, border: `1px solid ${palette.borderColor}` }}>
+                      <div key={m.user_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '9px 12px', borderRadius: '10px', backgroundColor: palette.subtleSurface, border: `1px solid ${palette.borderColor}`, flexWrap: 'wrap' }}>
                         <div>
                           <div style={{ fontSize: '13px', fontWeight: 700 }}>{m.name}</div>
                           <div style={{ fontSize: '11px', color: palette.textSecondary }}>
@@ -2169,13 +2827,22 @@ export default function CueStageHomePage() {
                           </div>
                         </div>
                         {isDirector && (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeMemberRole(m.user_id, nextRole)}
-                            style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                          >
-                            {m.role === 'director' ? 'Pasar a Músico' : 'Hacer Director'}
-                          </button>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleChangeMemberRole(m.user_id, nextRole)}
+                              style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              {m.role === 'director' ? 'Pasar a Músico' : 'Hacer Director'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMember(m.user_id, m.name)}
+                              style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Quitar
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
