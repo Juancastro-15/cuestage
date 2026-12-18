@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { TunerDrawer } from '@/components/TunerDrawer';
 import { transposeChordPro } from '@/lib/transpose';
 import Link from 'next/link';
 
@@ -838,6 +839,8 @@ export default function CueStageHomePage() {
               </button>
             </div>
 
+            <TunerDrawer />
+
             <button
               type="button"
               onClick={() => setStageMode(false)}
@@ -1078,6 +1081,8 @@ export default function CueStageHomePage() {
                 {showNewSongForm ? 'Cerrar editor' : '+ Nueva canción'}
               </button>
             )}
+
+            <TunerDrawer />
 
             <button
               type="button"
