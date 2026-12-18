@@ -1,40 +1,34 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 
 interface ChordEditorToolbarProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   value: string;
-  onChange: (nextValue: string) => void;
+  onChange: (next: string) => void;
   originalKey: string;
 }
 
 const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
-const QUALITIES = ['', 'm', '7', 'm7', 'maj7', 'sus2', 'sus4', 'add9', 'dim'];
-const SECTIONS = ['[Verso]', '[Coro]', '[Pre-Coro]', '[Puente]', '[Intro]'];
-const SECTION_NAMES = new Set(['verso', 'coro', 'pre-coro', 'pre coro', 'puente', 'intro', 'outro', 'coro final']);
+const QUALITIES = [
+  { label: 'Mayor', suffix: '' },
+  { label: 'Menor', suffix: 'm' },
+  { label: '7', suffix: '7' },
+  { label: 'maj7', suffix: 'maj7' },
+  { label: 'm7', suffix: 'm7' },
+  { label: 'sus2', suffix: 'sus2' },
+  { label: 'sus4', suffix: 'sus4' },
+];
+const SECTIONS = ['[Intro]', '[Verso]', '[Pre-Coro]', '[Coro]', '[Puente]'];
 
-const DIATONIC_BY_KEY: Record<string, string[]> = {
+const SCALE_CHORDS: Record<string, string[]> = {
   C: ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'G/B'],
-  'C#': ['C#', 'D#m', 'Fm', 'F#', 'G#', 'A#m', 'G#/C'],
-  D: ['D', 'Em', 'F#m', 'G', 'A', 'Bm', 'A/C#'],
-  Eb: ['Eb', 'Fm', 'Gm', 'Ab', 'Bb', 'Cm', 'Bb/D'],
-  E: ['E', 'F#m', 'G#m', 'A', 'B', 'C#m', 'B/D#'],
-  F: ['F', 'Gm', 'Am', 'Bb', 'C', 'Dm', 'C/E'],
-  'F#': ['F#', 'G#m', 'A#m', 'B', 'C#', 'D#m', 'C#/F'],
   G: ['G', 'Am', 'Bm', 'C', 'D', 'Em7', 'D/F#'],
-  Ab: ['Ab', 'Bbm', 'Cm', 'Db', 'Eb', 'Fm', 'Eb/G'],
-  A: ['A', 'Bm', 'C#m', 'D', 'E', 'F#m', 'E/G#'],
-  Bb: ['Bb', 'Cm', 'Dm', 'Eb', 'F', 'Gm', 'F/A'],
-  B: ['B', 'C#m', 'D#m', 'E', 'F#', 'G#m', 'F#/A#'],
+  D: ['D', 'Em', 'F#m', 'G', 'A', 'Bm7', 'A/C#'],
+  A: ['A', 'Bm', 'C#m', 'D', 'E', 'F#m7', 'E/G#'],
+  E: ['E', 'F#m', 'G#m', 'A', 'B', 'C#m7', 'B/D#'],
+  F: ['F', 'Gm', 'Am', 'Bb', 'C', 'Dm7', 'C/E'],
 };
-
-function stripChordsKeepSections(chordpro: string): string {
-  return chordpro.replace(/\[([^\]]+)\]/g, (match, inner: string) => {
-    const clean = inner.trim().toLowerCase();
-    return SECTION_NAMES.has(clean) ? match : '';
-  });
-}
 
 export function ChordEditorToolbar({
   textareaRef,
@@ -42,225 +36,168 @@ export function ChordEditorToolbar({
   onChange,
   originalKey,
 }: ChordEditorToolbarProps) {
-  const normalizedKey = ROOTS.includes(originalKey) ? originalKey : 'G';
-  const [root, setRoot] = useState(normalizedKey);
-  const [quality, setQuality] = useState('');
-  const [bassNote, setBassNote] = useState('');
-  const [previousValue, setPreviousValue] = useState<string | null>(null);
+  const [root, setRoot] = useState<string>(ROOTS.includes(originalKey) ? originalKey : 'G');
+  const [qualitySuffix, setQualitySuffix] = useState<string>('');
+  const [bassNote, setBassNote] = useState<string>('');
+  const historyRef = useRef<string[]>([]);
 
-  useEffect(() => {
-    setRoot(normalizedKey);
-  }, [normalizedKey]);
+  const builtChord = useMemo(() => {
+    const base = `${root}${qualitySuffix}`;
+    return bassNote ? `${base}/${bassNote}` : base;
+  }, [root, qualitySuffix, bassNote]);
 
-  const diatonicSuggestions = useMemo(
-    () => DIATONIC_BY_KEY[normalizedKey] ?? [normalizedKey, `${normalizedKey}m`],
-    [normalizedKey]
-  );
+  const scaleChords = SCALE_CHORDS[originalKey] ?? SCALE_CHORDS.G;
 
-  const applyEdit = (nextValue: string) => {
-    setPreviousValue(value);
-    onChange(nextValue);
-  };
+  function pushAndSet(next: string) {
+    historyRef.current = [...historyRef.current.slice(-24), value];
+    onChange(next);
+  }
 
-  const buildChordTag = () => {
-    const slash = bassNote ? `/${bassNote}` : '';
-    return `[${root}${quality}${slash}]`;
-  };
+  function handleUndo() {
+    const prev = historyRef.current.pop();
+    if (prev !== undefined) onChange(prev);
+  }
 
-  const insertAtCursor = (snippet: string) => {
+  function insertAtCursor(token: string) {
     const el = textareaRef.current;
     if (!el) {
-      applyEdit(value ? `${value} ${snippet}` : snippet);
+      pushAndSet(`${value}${value.endsWith('\n') || !value ? '' : ' '}${token}`);
       return;
     }
-
     const start = el.selectionStart ?? value.length;
     const end = el.selectionEnd ?? value.length;
-    const next = `${value.slice(0, start)}${snippet}${value.slice(end)}`;
-    applyEdit(next);
+    const next = value.slice(0, start) + token + value.slice(end);
+    pushAndSet(next);
 
     requestAnimationFrame(() => {
       el.focus();
-      const cursor = start + snippet.length;
-      el.setSelectionRange(cursor, cursor);
+      const pos = start + token.length;
+      el.setSelectionRange(pos, pos);
     });
+  }
+
+  function stripChords() {
+    pushAndSet(value.replace(/\[[^\]]+\]/g, '').replace(/[ \t]{2,}/g, ' '));
+  }
+
+  function clearAll() {
+    pushAndSet('');
+  }
+
+  const chipStyle: React.CSSProperties = {
+    padding: '4px 9px',
+    borderRadius: '999px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#f8fafc',
+    color: '#1e293b',
+    fontSize: '12px',
+    fontWeight: 600,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
   };
 
-  const hasChords = /\[(?!Verso\]|Coro\]|Pre-Coro\]|Pre Coro\]|Puente\]|Intro\]|Outro\]|Coro Final\])[^\]]+\]/i.test(value);
+  const selectStyle: React.CSSProperties = {
+    padding: '6px 8px',
+    borderRadius: '8px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    fontSize: '12px',
+    fontWeight: 600,
+  };
 
   return (
     <div
       style={{
-        gridColumn: '1 / -1',
         display: 'flex',
         flexDirection: 'column',
         gap: '8px',
         padding: '10px 12px',
         borderRadius: '12px',
-        backgroundColor: '#f8fafc',
         border: '1px solid #e2e8f0',
+        backgroundColor: '#f8fafc',
       }}
     >
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-        <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginRight: '4px' }}>
-          Insertar acorde:
-        </span>
-
-        <select
-          value={root}
-          onChange={(e) => setRoot(e.target.value)}
-          aria-label="Nota raíz"
-          style={{ padding: '6px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '12px', fontWeight: 700 }}
-        >
-          {ROOTS.map((r) => (
-            <option key={r} value={r}>{r}</option>
-          ))}
-        </select>
-
-        <select
-          value={quality}
-          onChange={(e) => setQuality(e.target.value)}
-          aria-label="Tipo de acorde"
-          style={{ padding: '6px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '12px', fontWeight: 700 }}
-        >
-          {QUALITIES.map((q) => (
-            <option key={q || 'maj'} value={q}>{q || 'Mayor'}</option>
-          ))}
-        </select>
-
-        <select
-          value={bassNote}
-          onChange={(e) => setBassNote(e.target.value)}
-          aria-label="Bajo opcional"
-          style={{ padding: '6px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontSize: '12px' }}
-        >
-          <option value="">Sin bajo /</option>
-          {ROOTS.map((r) => (
-            <option key={r} value={r}>/{r}</option>
-          ))}
-        </select>
-
-        <button
-          type="button"
-          onClick={() => insertAtCursor(buildChordTag())}
-          style={{
-            padding: '6px 12px',
-            borderRadius: '8px',
-            border: 'none',
-            backgroundColor: '#4f46e5',
-            color: '#fff',
-            fontSize: '12px',
-            fontWeight: 800,
-            cursor: 'pointer',
-          }}
-        >
-          + Insertar {buildChordTag()}
-        </button>
-
-        {hasChords && (
+      {/* Fila 1: Constructor de acorde + acciones */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '2px' }}>
+            Acorde
+          </span>
+          <select value={root} onChange={(e) => setRoot(e.target.value)} style={selectStyle} aria-label="Nota raíz">
+            {ROOTS.map((r) => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+          <select value={qualitySuffix} onChange={(e) => setQualitySuffix(e.target.value)} style={selectStyle} aria-label="Calidad">
+            {QUALITIES.map((q) => (
+              <option key={q.label} value={q.suffix}>{q.label}</option>
+            ))}
+          </select>
+          <select value={bassNote} onChange={(e) => setBassNote(e.target.value)} style={selectStyle} aria-label="Bajo">
+            <option value="">Sin bajo</option>
+            {ROOTS.map((r) => (
+              <option key={r} value={r}>/{r}</option>
+            ))}
+          </select>
           <button
             type="button"
-            onClick={() => applyEdit(stripChordsKeepSections(value))}
+            onClick={() => insertAtCursor(`[${builtChord}]`)}
             style={{
-              padding: '6px 10px',
+              padding: '6px 11px',
               borderRadius: '8px',
-              border: '1px solid #fde68a',
-              backgroundColor: '#fffbeb',
-              color: '#92400e',
+              border: 'none',
+              backgroundColor: '#4f46e5',
+              color: '#ffffff',
               fontSize: '12px',
               fontWeight: 700,
               cursor: 'pointer',
             }}
           >
-            Quitar acordes
+            + [{builtChord}]
           </button>
-        )}
+        </div>
 
-        {previousValue !== null && previousValue !== value && (
-          <button
-            type="button"
-            onClick={() => {
-              const prev = previousValue;
-              setPreviousValue(null);
-              onChange(prev);
-            }}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#334155',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <button type="button" onClick={handleUndo} disabled={historyRef.current.length === 0} style={{ ...chipStyle, opacity: historyRef.current.length === 0 ? 0.45 : 1 }}>
             Deshacer
           </button>
-        )}
-
-        {value.trim().length > 0 && (
+          <button type="button" onClick={stripChords} style={chipStyle}>
+            Quitar acordes
+          </button>
           <button
             type="button"
-            onClick={() => applyEdit('')}
-            style={{
-              padding: '6px 10px',
-              borderRadius: '8px',
-              border: '1px solid #fecaca',
-              backgroundColor: '#fef2f2',
-              color: '#b91c1c',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
+            onClick={clearAll}
+            style={{ ...chipStyle, borderColor: '#fecaca', backgroundColor: '#fef2f2', color: '#b91c1c' }}
           >
             Limpiar
           </button>
-        )}
+        </div>
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-        <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
-          Escala {normalizedKey}:
+      {/* Fila 2: Escala y secciones en tira compacta */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          overflowX: 'auto',
+          paddingBottom: '2px',
+        }}
+      >
+        <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', flexShrink: 0 }}>
+          {originalKey}:
         </span>
-        {diatonicSuggestions.map((chord) => (
-          <button
-            key={chord}
-            type="button"
-            onClick={() => insertAtCursor(`[${chord}]`)}
-            style={{
-              padding: '4px 9px',
-              borderRadius: '999px',
-              border: '1px solid #c7d2fe',
-              backgroundColor: '#eef2ff',
-              color: '#3730a3',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            [{chord}]
+        {scaleChords.map((ch) => (
+          <button key={ch} type="button" onClick={() => insertAtCursor(`[${ch}]`)} style={chipStyle}>
+            [{ch}]
           </button>
         ))}
 
-        <span style={{ width: '1px', height: '16px', backgroundColor: '#cbd5e1', margin: '0 2px' }} />
+        <span style={{ width: '1px', height: '16px', backgroundColor: '#cbd5e1', margin: '0 4px', flexShrink: 0 }} />
 
         {SECTIONS.map((sec) => (
-          <button
-            key={sec}
-            type="button"
-            onClick={() => insertAtCursor(`${sec}\n`)}
-            style={{
-              padding: '4px 8px',
-              borderRadius: '7px',
-              border: '1px solid #cbd5e1',
-              backgroundColor: '#fff',
-              color: '#334155',
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
+          <button key={sec} type="button" onClick={() => insertAtCursor(`${sec}\n`)} style={chipStyle}>
             {sec}
           </button>
         ))}
