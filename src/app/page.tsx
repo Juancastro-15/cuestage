@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { AdminUsersModal } from '@/components/AdminUsersModal';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { LibraryModal } from '@/components/LibraryModal';
+import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
 import { transposeChordPro } from '@/lib/transpose';
 import Link from 'next/link';
@@ -68,6 +71,7 @@ interface SongRecord {
   time_signature: string;
   content_chordpro: string;
   general_notes: string | null;
+  source_global_song_id?: string | null;
 }
 
 const inputLightStyle: React.CSSProperties = {
@@ -90,6 +94,7 @@ const cardLightStyle: React.CSSProperties = {
 
 export default function CueStageHomePage() {
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [isReviewer, setIsReviewer] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [registerName, setRegisterName] = useState<string>('');
@@ -177,7 +182,9 @@ export default function CueStageHomePage() {
       const sData = await songsRes.json();
       const loadedSongs: SongRecord[] = sData.songs ?? [];
       setSongs(loadedSongs);
-      setSongToAddId(loadedSongs[0]?.id ?? '');
+      setSongToAddId((prev) =>
+        prev && loadedSongs.some((s) => s.id === prev) ? prev : loadedSongs[0]?.id ?? ''
+      );
     }
 
     if (setlistsRes.ok) {
@@ -255,7 +262,10 @@ export default function CueStageHomePage() {
           const data = await res.json();
           if (data.user) {
             setUser(data.user);
+            setIsReviewer(Boolean(data.isReviewer));
             await loadGroupsAndInit();
+          } else {
+            setIsReviewer(false);
           }
         }
       } finally {
@@ -286,6 +296,13 @@ export default function CueStageHomePage() {
       setUser(data.user);
       setLoginPassword('');
       setStatusMessage(`Bienvenido, ${data.user.name}`);
+
+      const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        setIsReviewer(Boolean(meData.isReviewer));
+      }
+
       await loadGroupsAndInit();
     } catch {
       setLoginError('Error de conexión al iniciar sesión');
@@ -317,6 +334,13 @@ export default function CueStageHomePage() {
       setRegisterName('');
       setLoginPassword('');
       setStatusMessage(`Cuenta creada. ¡Bienvenido, ${data.user.name}!`);
+
+      const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        setIsReviewer(Boolean(meData.isReviewer));
+      }
+
       await loadGroupsAndInit(data.defaultGroup?.id);
     } catch {
       setLoginError('Error de conexión al registrarse');
@@ -328,6 +352,7 @@ export default function CueStageHomePage() {
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
     setUser(null);
+    setIsReviewer(false);
     setStageMode(false);
     setGroups([]);
     setSelectedGroupId('');
@@ -400,6 +425,10 @@ export default function CueStageHomePage() {
   }
 
   const activeItem = items[selectedIndex] ?? null;
+  const activeSongRecord = useMemo(
+    () => (activeItem ? songs.find((s) => s.id === activeItem.song_id) ?? null : null),
+    [activeItem, songs]
+  );
 
   const displayedChordPro = useMemo(() => {
     if (!activeItem) return '';
@@ -841,7 +870,6 @@ export default function CueStageHomePage() {
 
             <TunerDrawer variant="dark" />
 
-
             <button
               type="button"
               onClick={() => setStageMode(false)}
@@ -1047,6 +1075,8 @@ export default function CueStageHomePage() {
               </span>
             )}
 
+            {isReviewer && <AdminUsersModal theme="light" />}
+
             <button
               type="button"
               onClick={() => setShowGroupsPanel((v) => !v)}
@@ -1083,8 +1113,33 @@ export default function CueStageHomePage() {
               </button>
             )}
 
+            {selectedGroupId && (
+              <LibraryModal
+                groupId={selectedGroupId}
+                isDirector={isDirector}
+                setlists={setlists.map((sl) => ({
+                  id: sl.id,
+                  name: sl.name,
+                  service_date: sl.event_date,
+                }))}
+                activeSetlistId={selectedSetlistId || null}
+                theme="light"
+                onAdopted={async ({ addedToSetlist }) => {
+                  setStatusMessage(
+                    addedToSetlist
+                      ? 'Canción copiada al grupo y agregada al setlist'
+                      : 'Canción copiada al repertorio del grupo'
+                  );
+                  await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+                  if (addedToSetlist && selectedSetlistId) {
+                    await loadSetlistDetail(selectedSetlistId);
+                  }
+                }}
+              />
+            )}
+
             <TunerDrawer variant="light" />
-            
+
             <button
               type="button"
               onClick={() => setStageMode(true)}
@@ -1460,6 +1515,20 @@ export default function CueStageHomePage() {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {isDirector &&
+                      selectedGroupId &&
+                      activeSongRecord &&
+                      !activeSongRecord.source_global_song_id && (
+                        <SubmitToLibraryModal
+                          groupId={selectedGroupId}
+                          song={activeSongRecord}
+                          theme="light"
+                          onSubmitted={async () => {
+                            setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
+                          }}
+                        />
+                      )}
+
                     <span style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
                       Tono en vivo:
                     </span>
