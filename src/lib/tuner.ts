@@ -34,11 +34,12 @@ export function detectPitchAutocorrelation(
   buffer: Float32Array,
   sampleRate: number,
   a4 = 440,
-  options?: { minRms?: number; minFreq?: number; maxFreq?: number }
+  options?: { minRms?: number; minFreq?: number; maxFreq?: number; minConfidence?: number }
 ): TunerReading | null {
-  const minRms = options?.minRms ?? 0.006;
-  const minFreq = options?.minFreq ?? 35;   // ~C#1 (cubre bajo 4 cuerdas)
-  const maxFreq = options?.maxFreq ?? 1600; // cubre armónicos y violín
+  const minRms = options?.minRms ?? 0.015;
+  const minFreq = options?.minFreq ?? 65;
+  const maxFreq = options?.maxFreq ?? 1050;
+  const minConfidence = options?.minConfidence ?? 0.65;
 
   const n = buffer.length;
   if (n < 64) return null;
@@ -51,7 +52,6 @@ export function detectPitchAutocorrelation(
   const rms = Math.sqrt(rmsSq / n);
   if (!Number.isFinite(rms) || rms < minRms) return null;
 
-  // Quitar DC offset para evitar sesgo en la autocorrelación
   let mean = 0;
   for (let i = 0; i < n; i++) mean += buffer[i];
   mean /= n;
@@ -64,10 +64,6 @@ export function detectPitchAutocorrelation(
   if (maxLag <= minLag) return null;
 
   const correlations = new Float32Array(maxLag + 1);
-  let energy0 = 0;
-  for (let i = 0; i < n; i++) energy0 += centered[i] * centered[i];
-  if (energy0 <= 1e-9) return null;
-
   for (let lag = minLag; lag <= maxLag; lag++) {
     let sum = 0;
     let energyLag = 0;
@@ -81,14 +77,13 @@ export function detectPitchAutocorrelation(
     correlations[lag] = energyLag > 0 ? (2 * sum) / energyLag : 0;
   }
 
-  // Buscar el primer valle y luego el pico más alto normalizado
   let lag = minLag;
   while (lag < maxLag && correlations[lag] > correlations[lag + 1]) {
     lag++;
   }
 
   let bestLag = -1;
-  let maxVal = 0.45; // confianza mínima para evitar ruido
+  let maxVal = minConfidence;
   for (let i = lag; i <= maxLag; i++) {
     if (correlations[i] > maxVal) {
       maxVal = correlations[i];
@@ -98,7 +93,6 @@ export function detectPitchAutocorrelation(
 
   if (bestLag <= minLag || bestLag >= maxLag) return null;
 
-  // Interpolación parabólica sub-muestra
   const prev = correlations[bestLag - 1];
   const curr = correlations[bestLag];
   const next = correlations[bestLag + 1];

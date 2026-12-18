@@ -22,6 +22,17 @@ const INSTRUMENT_PRESETS: Record<string, { label: string; notes: string[] }> = {
   violin: { label: 'Violín', notes: ['G3', 'D4', 'A4', 'E5'] },
 };
 
+const PRESET_RANGES: Record<
+  keyof typeof INSTRUMENT_PRESETS,
+  { minFreq: number; maxFreq: number; minRms: number; minConfidence: number }
+> = {
+  chromatic: { minFreq: 55, maxFreq: 1200, minRms: 0.016, minConfidence: 0.68 },
+  guitar: { minFreq: 75, maxFreq: 680, minRms: 0.015, minConfidence: 0.68 },
+  bass: { minFreq: 35, maxFreq: 320, minRms: 0.016, minConfidence: 0.68 },
+  ukulele: { minFreq: 220, maxFreq: 950, minRms: 0.015, minConfidence: 0.68 },
+  violin: { minFreq: 180, maxFreq: 1400, minRms: 0.015, minConfidence: 0.68 },
+};
+
 const QUICK_REFERENCE_NOTES = ['A2', 'D3', 'G3', 'A3', 'C4', 'E4', 'A4'];
 
 const NOTE_OFFSETS: Record<string, number> = {
@@ -62,6 +73,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
 
   const a4Ref = useRef(a4);
   const presetRef = useRef(preset);
+  const readingRef = useRef<TunerReading | null>(null);
   const historyRef = useRef<TunerReading[]>([]);
   const targetCentsRef = useRef(0);
   const currentCentsRef = useRef(0);
@@ -125,6 +137,11 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
 
   useEffect(() => {
     presetRef.current = preset;
+    historyRef.current = [];
+    readingRef.current = null;
+    setReading(null);
+    targetCentsRef.current = 0;
+
     if (analyserRef.current && audioCtxRef.current) {
       analyserRef.current.fftSize = preset === 'bass' ? 4096 : 2048;
     }
@@ -137,7 +154,8 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         .map((item) => frequencyToNote(item.frequency, a4))
         .filter((item): item is TunerReading => item !== null);
       historyRef.current = recalibrated;
-      const smoothed = smoothReadings(recalibrated, 3, a4);
+      const smoothed = smoothReadings(recalibrated, 5, a4);
+      readingRef.current = smoothed;
       setReading(smoothed);
       if (smoothed) targetCentsRef.current = Math.max(-50, Math.min(50, smoothed.cents));
     }
@@ -205,6 +223,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
     audioCtxRef.current = null;
     analyserRef.current = null;
     historyRef.current = [];
+    readingRef.current = null;
     targetCentsRef.current = 0;
     currentCentsRef.current = 0;
     setListening(false);
@@ -236,6 +255,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
       analyserRef.current = analyser;
       streamRef.current = stream;
       historyRef.current = [];
+      readingRef.current = null;
       lastPitchTimeRef.current = performance.now();
       setListening(true);
 
@@ -252,32 +272,43 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         const level = Math.min(1, Math.max(0, (rms - 0.008) / 0.14));
         setSignalLevel((prev) => prev + (level - prev) * 0.35);
 
+        const range = PRESET_RANGES[presetRef.current] ?? PRESET_RANGES.chromatic;
         const pitch = detectPitchAutocorrelation(
           data,
           audioCtxRef.current.sampleRate,
-          a4Ref.current
+          a4Ref.current,
+          {
+            minRms: range.minRms,
+            minFreq: range.minFreq,
+            maxFreq: range.maxFreq,
+            minConfidence: range.minConfidence,
+          }
         );
 
-        if (pitch) {
+        if (pitch && rms >= range.minRms) {
           lastPitchTimeRef.current = now;
           const prev = historyRef.current[historyRef.current.length - 1];
-          // Si cambia mucho de nota/octava de golpe, limpia historial para responder rápido
-          if (prev && Math.abs(prev.midi - pitch.midi) >= 5) {
-            historyRef.current = [pitch];
+          const isCloseNote = prev && Math.abs(prev.midi - pitch.midi) <= 1;
+
+          if (isCloseNote) {
+            historyRef.current = [...historyRef.current.slice(-5), pitch];
+            const smoothed = smoothReadings(historyRef.current, 5, a4Ref.current) ?? pitch;
+            readingRef.current = smoothed;
+            setReading(smoothed);
+            targetCentsRef.current = Math.max(-50, Math.min(50, smoothed.cents));
           } else {
-            historyRef.current = [...historyRef.current.slice(-4), pitch];
+            // Exige 1 confirmación cercana antes de cambiar de nota por ruido/armónicos
+            historyRef.current = [pitch];
           }
-          const smoothed = smoothReadings(historyRef.current, 3, a4Ref.current) ?? pitch;
-          setReading(smoothed);
-          targetCentsRef.current = Math.max(-50, Math.min(50, smoothed.cents));
-        } else if (now - lastPitchTimeRef.current > 380) {
+        } else if (now - lastPitchTimeRef.current > 320) {
           historyRef.current = [];
+          readingRef.current = null;
           setReading(null);
           targetCentsRef.current = 0;
         }
 
-        // Física suave de aguja (respuesta rápida en ataque, sin rebotes duros)
-        const lerp = pitch ? 0.32 : 0.14;
+        // Amortiguación para evitar movimientos nerviosos con ruido residual
+        const lerp = readingRef.current ? 0.16 : 0.08;
         currentCentsRef.current += (targetCentsRef.current - currentCentsRef.current) * lerp;
         setNeedleCents(currentCentsRef.current);
 
@@ -347,7 +378,7 @@ export function UniversalTuner({ theme = 'system' }: UniversalTunerProps) {
         <div>
           <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Afinador Universal</h2>
           <p style={{ margin: '2px 0 0', fontSize: '12px', color: palette.muted }}>
-            Respuesta rápida · {preset === 'bass' ? 'Buffer 4096 (graves)' : 'Buffer 2048 (baja latencia)'}
+            Filtro anti-ruido · {preset === 'bass' ? 'Buffer 4096 (graves)' : 'Buffer 2048 (baja latencia)'}
           </p>
         </div>
 
