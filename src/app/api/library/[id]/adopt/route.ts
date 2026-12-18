@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
@@ -10,6 +11,14 @@ const adoptSchema = z.object({
   bpmOverride: z.number().int().min(1).max(299).nullable().optional(),
   directorCues: z.string().max(500).nullable().optional(),
 });
+
+function getPgErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const err = error as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof err.code === 'string') return err.code;
+  if (typeof err.cause?.code === 'string') return err.cause.code;
+  return undefined;
+}
 
 export async function POST(
   request: NextRequest,
@@ -75,35 +84,53 @@ export async function POST(
     let alreadyExisted = Boolean(existingSong);
 
     if (!groupSong) {
-      const [inserted] = await sql`
-        INSERT INTO songs (
-          title, artist, original_key, bpm, time_signature, content_chordpro, general_notes, group_id, source_global_song_id
-        )
-        VALUES (
-          ${globalSong.title},
-          ${globalSong.artist ?? null},
-          ${globalSong.original_key},
-          ${globalSong.bpm ?? null},
-          ${globalSong.time_signature ?? '4/4'},
-          ${globalSong.content_chordpro},
-          ${globalSong.general_notes ?? null},
-          ${groupId},
-          ${globalSong.id}
-        )
-        ON CONFLICT (group_id, source_global_song_id) DO NOTHING
-        RETURNING *
-      `;
+      const clonedSongId = `song-${crypto.randomUUID()}`;
 
-      if (inserted) {
-        groupSong = inserted;
-      } else {
-        const [raceSong] = await sql`
-          SELECT * FROM songs
-          WHERE group_id = ${groupId} AND source_global_song_id = ${globalSong.id}
-          LIMIT 1
+      try {
+        const [inserted] = await sql`
+          INSERT INTO songs (
+            id,
+            title,
+            artist,
+            original_key,
+            bpm,
+            time_signature,
+            content_chordpro,
+            general_notes,
+            group_id,
+            source_global_song_id
+          )
+          VALUES (
+            ${clonedSongId},
+            ${globalSong.title},
+            ${globalSong.artist ?? null},
+            ${globalSong.original_key},
+            ${globalSong.bpm ?? null},
+            ${globalSong.time_signature ?? '4/4'},
+            ${globalSong.content_chordpro},
+            ${globalSong.general_notes ?? null},
+            ${groupId},
+            ${globalSong.id}
+          )
+          RETURNING *
         `;
-        groupSong = raceSong;
-        alreadyExisted = true;
+        groupSong = inserted;
+      } catch (insertError) {
+        if (getPgErrorCode(insertError) === '23505') {
+          const [raceSong] = await sql`
+            SELECT * FROM songs
+            WHERE group_id = ${groupId} AND source_global_song_id = ${globalSong.id}
+            LIMIT 1
+          `;
+          if (raceSong) {
+            groupSong = raceSong;
+            alreadyExisted = true;
+          } else {
+            throw insertError;
+          }
+        } else {
+          throw insertError;
+        }
       }
     }
 
@@ -130,11 +157,20 @@ export async function POST(
       `;
       const nextPos = Number(posRow?.next_pos ?? 1);
 
+      const itemId = `sli-${crypto.randomUUID()}`;
+
       const [insertedItem] = await sql`
         INSERT INTO setlist_items (
-          setlist_id, song_id, position, effective_key, effective_bpm, director_cues
+          id,
+          setlist_id,
+          song_id,
+          position,
+          effective_key,
+          effective_bpm,
+          director_cues
         )
         VALUES (
+          ${itemId},
           ${setlistId},
           ${groupSong.id},
           ${nextPos},
@@ -154,8 +190,12 @@ export async function POST(
     });
   } catch (error) {
     console.error('POST /api/library/[id]/adopt:', error);
+    const code = getPgErrorCode(error);
     return NextResponse.json(
-      { error: 'No se pudo adoptar la canción al grupo' },
+      {
+        error: 'No se pudo adoptar la canción al grupo',
+        code: code ?? null,
+      },
       { status: 500 }
     );
   }
