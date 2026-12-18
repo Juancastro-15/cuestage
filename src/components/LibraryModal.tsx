@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface GlobalSongItem {
@@ -69,6 +69,8 @@ export function LibraryModal({
   const [q, setQ] = useState('');
   const [keyFilter, setKeyFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [sortBy, setSortBy] = useState<'title_asc' | 'bpm_asc' | 'bpm_desc'>('title_asc');
+  const [listMode, setListMode] = useState<'cards' | 'table'>('cards');
 
   const [selectedSong, setSelectedSong] = useState<GlobalSongItem | null>(null);
   const [targetSetlistId, setTargetSetlistId] = useState<string>(activeSetlistId ?? '');
@@ -92,7 +94,7 @@ export function LibraryModal({
 
   useEffect(() => {
     if (activeSetlistId) {
-      setTargetSetlistId((prev) => prev || activeSetlistId);
+      setTargetSetlistId(activeSetlistId);
     }
   }, [activeSetlistId]);
 
@@ -134,7 +136,18 @@ export function LibraryModal({
         errText: '#dc2626',
       };
 
-  const fetchLibrary = async () => {
+  const sortedSongs = useMemo(() => {
+    const copy = [...songs];
+    if (sortBy === 'bpm_asc') {
+      return copy.sort((a, b) => (a.bpm ?? 999) - (b.bpm ?? 999));
+    }
+    if (sortBy === 'bpm_desc') {
+      return copy.sort((a, b) => (b.bpm ?? -1) - (a.bpm ?? -1));
+    }
+    return copy.sort((a, b) => a.title.localeCompare(b.title, 'es'));
+  }, [songs, sortBy]);
+
+  const fetchLibrary = async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     try {
@@ -144,7 +157,7 @@ export function LibraryModal({
       if (tagFilter) params.set('tag', tagFilter);
       if (groupId) params.set('groupId', groupId);
 
-      const res = await fetch(`/api/library?${params.toString()}`);
+      const res = await fetch(`/api/library?${params.toString()}`, { signal });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo cargar la biblioteca');
 
@@ -156,6 +169,7 @@ export function LibraryModal({
         setSelectedSong(null);
       }
     } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : 'Error al cargar biblioteca');
     } finally {
       setLoading(false);
@@ -183,10 +197,14 @@ export function LibraryModal({
 
   useEffect(() => {
     if (!open || tab !== 'explore') return;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      void fetchLibrary();
+      void fetchLibrary(controller.signal);
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab, q, keyFilter, tagFilter, groupId]);
 
@@ -302,7 +320,7 @@ export function LibraryModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '940px',
+          maxWidth: '980px',
           maxHeight: '88vh',
           backgroundColor: palette.modalBg,
           color: palette.text,
@@ -341,45 +359,84 @@ export function LibraryModal({
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setTab('explore');
-            }}
-            style={{
-              backgroundColor: tab === 'explore' ? palette.accent : palette.surface,
-              color: tab === 'explore' ? '#ffffff' : palette.text,
-              border: `1px solid ${tab === 'explore' ? palette.accent : palette.border}`,
-              borderRadius: '9px',
-              padding: '7px 14px',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            Explorar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setTab('submissions');
-            }}
-            style={{
-              backgroundColor: tab === 'submissions' ? palette.accent : palette.surface,
-              color: tab === 'submissions' ? '#ffffff' : palette.text,
-              border: `1px solid ${tab === 'submissions' ? palette.accent : palette.border}`,
-              borderRadius: '9px',
-              padding: '7px 14px',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            Mis aportes
-          </button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setTab('explore');
+              }}
+              style={{
+                backgroundColor: tab === 'explore' ? palette.accent : palette.surface,
+                color: tab === 'explore' ? '#ffffff' : palette.text,
+                border: `1px solid ${tab === 'explore' ? palette.accent : palette.border}`,
+                borderRadius: '9px',
+                padding: '7px 14px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Explorar ({sortedSongs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setTab('submissions');
+              }}
+              style={{
+                backgroundColor: tab === 'submissions' ? palette.accent : palette.surface,
+                color: tab === 'submissions' ? '#ffffff' : palette.text,
+                border: `1px solid ${tab === 'submissions' ? palette.accent : palette.border}`,
+                borderRadius: '9px',
+                padding: '7px 14px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Mis aportes
+            </button>
+          </div>
+
+          {tab === 'explore' && (
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                onClick={() => setListMode('cards')}
+                style={{
+                  backgroundColor: listMode === 'cards' ? palette.accentSoft : palette.surface,
+                  color: listMode === 'cards' ? palette.text : palette.muted,
+                  border: `1px solid ${listMode === 'cards' ? palette.accent : palette.border}`,
+                  borderRadius: '8px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Tarjetas
+              </button>
+              <button
+                type="button"
+                onClick={() => setListMode('table')}
+                style={{
+                  backgroundColor: listMode === 'table' ? palette.accentSoft : palette.surface,
+                  color: listMode === 'table' ? palette.text : palette.muted,
+                  border: `1px solid ${listMode === 'table' ? palette.accent : palette.border}`,
+                  borderRadius: '8px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Tabla
+              </button>
+            </div>
+          )}
         </div>
 
         {feedback && (
@@ -398,20 +455,14 @@ export function LibraryModal({
         )}
 
         {error && (
-          <div
-            style={{
-              color: palette.errText,
-              fontSize: '13px',
-              fontWeight: 600,
-            }}
-          >
+          <div style={{ color: palette.errText, fontSize: '13px', fontWeight: 600 }}>
             {error}
           </div>
         )}
 
         {tab === 'explore' ? (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px 160px', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 125px 145px 155px', gap: '10px' }}>
               <input
                 type="search"
                 value={q}
@@ -464,12 +515,28 @@ export function LibraryModal({
                   </option>
                 ))}
               </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'title_asc' | 'bpm_asc' | 'bpm_desc')}
+                style={{
+                  backgroundColor: palette.surface,
+                  color: palette.text,
+                  border: `1px solid ${palette.inputBorder}`,
+                  borderRadius: '10px',
+                  padding: '9px 10px',
+                  fontSize: '13px',
+                }}
+              >
+                <option value="title_asc">Orden: A–Z</option>
+                <option value="bpm_asc">BPM: menor a mayor</option>
+                <option value="bpm_desc">BPM: mayor a menor</option>
+              </select>
             </div>
 
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gridTemplateColumns: 'minmax(280px, 1.15fr) minmax(280px, 0.95fr)',
                 gap: '14px',
                 overflowY: 'auto',
                 minHeight: 0,
@@ -479,12 +546,44 @@ export function LibraryModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowY: 'auto' }}>
                 {loading ? (
                   <p style={{ color: palette.muted, fontSize: '13px' }}>Cargando canciones...</p>
-                ) : songs.length === 0 ? (
+                ) : sortedSongs.length === 0 ? (
                   <p style={{ color: palette.muted, fontSize: '13px' }}>
                     No hay canciones que coincidan con el filtro.
                   </p>
+                ) : listMode === 'table' ? (
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                    <thead>
+                      <tr style={{ borderBottom: `1px solid ${palette.border}`, color: palette.muted, textAlign: 'left' }}>
+                        <th style={{ padding: '8px 6px' }}>Título</th>
+                        <th style={{ padding: '8px 6px' }}>Artista</th>
+                        <th style={{ padding: '8px 6px' }}>Tono</th>
+                        <th style={{ padding: '8px 6px' }}>BPM</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedSongs.map((song) => {
+                        const active = selectedSong?.id === song.id;
+                        return (
+                          <tr
+                            key={song.id}
+                            onClick={() => setSelectedSong(song)}
+                            style={{
+                              cursor: 'pointer',
+                              backgroundColor: active ? palette.accentSoft : 'transparent',
+                              borderBottom: `1px solid ${palette.border}`,
+                            }}
+                          >
+                            <td style={{ padding: '9px 6px', fontWeight: 700 }}>{song.title}</td>
+                            <td style={{ padding: '9px 6px', color: palette.muted }}>{song.artist || '—'}</td>
+                            <td style={{ padding: '9px 6px', fontWeight: 700 }}>{song.original_key}</td>
+                            <td style={{ padding: '9px 6px' }}>{song.bpm ?? '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 ) : (
-                  songs.map((song) => {
+                  sortedSongs.map((song) => {
                     const active = selectedSong?.id === song.id;
                     return (
                       <button
@@ -641,7 +740,7 @@ export function LibraryModal({
                               padding: '9px 12px',
                               fontSize: '12px',
                               fontWeight: 700,
-                              cursor: 'pointer',
+                              cursor: submittingId === selectedSong.id ? 'not-allowed' : 'pointer',
                             }}
                           >
                             {selectedSong.already_in_group ? 'Ya en el grupo' : 'Copiar al grupo'}

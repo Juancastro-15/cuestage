@@ -85,9 +85,11 @@ interface SongRecord {
   content_chordpro: string;
   general_notes: string | null;
   source_global_song_id?: string | null;
+  is_favorite?: boolean;
 }
 
 const EVENT_META_STORAGE_KEY = 'cuestage:event_meta:v1';
+const FAVORITE_SONGS_KEY = 'cuestage:favorite_songs:v1';
 
 const DEFAULT_EVENT_META: EventMeta = {
   time: '08:00',
@@ -231,6 +233,14 @@ export default function CueStageHomePage() {
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [songs, setSongs] = useState<SongRecord[]>([]);
 
+  // Biblioteca del grupo: búsqueda, filtros, orden, favoritos y vista
+  const [songSearch, setSongSearch] = useState<string>('');
+  const [songKeyFilter, setSongKeyFilter] = useState<string>('ALL');
+  const [songSort, setSongSort] = useState<'title_asc' | 'bpm_asc' | 'bpm_desc'>('title_asc');
+  const [songViewMode, setSongViewMode] = useState<'table' | 'cards'>('table');
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
+  const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>([]);
+
   // Edición de evento activo
   const [editingEvent, setEditingEvent] = useState<boolean>(false);
   const [editEventName, setEditEventName] = useState<string>('');
@@ -298,6 +308,61 @@ export default function CueStageHomePage() {
       // Ignorar errores de escritura
     }
   }, [eventMetaMap]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(FAVORITE_SONGS_KEY);
+      if (raw) {
+        setFavoriteSongIds(JSON.parse(raw) as string[]);
+      }
+    } catch {
+      // Ignorar errores de lectura
+    }
+  }, []);
+
+  async function toggleFavoriteSong(songId: string) {
+    const previous = favoriteSongIds;
+    const next = previous.includes(songId)
+      ? previous.filter((id) => id !== songId)
+      : [...previous, songId];
+
+    setFavoriteSongIds(next);
+    try {
+      window.localStorage.setItem(FAVORITE_SONGS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignorar errores de escritura
+    }
+
+    try {
+      const res = await fetch(`/api/songs/${encodeURIComponent(songId)}/favorite`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error('No se pudo actualizar favorito');
+
+      const data = await res.json();
+      const serverFav = Boolean(data.isFavorite);
+
+      setFavoriteSongIds((curr) => {
+        const synced = serverFav
+          ? Array.from(new Set([...curr, songId]))
+          : curr.filter((id) => id !== songId);
+        try {
+          window.localStorage.setItem(FAVORITE_SONGS_KEY, JSON.stringify(synced));
+        } catch {
+          // Ignorar errores de escritura
+        }
+        return synced;
+      });
+    } catch {
+      setFavoriteSongIds(previous);
+      try {
+        window.localStorage.setItem(FAVORITE_SONGS_KEY, JSON.stringify(previous));
+      } catch {
+        // Ignorar errores de escritura
+      }
+      setStatusMessage('No se pudo sincronizar el favorito con el servidor');
+    }
+  }
 
   useEffect(() => {
     setShowSongPreview(settings.showSongPreviewByDefault);
@@ -385,6 +450,31 @@ export default function CueStageHomePage() {
   const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
   const isDirector = effectiveRole === 'director';
 
+  const usedSongIdsInActiveEvent = useMemo(
+    () => new Set(items.map((it) => it.song_id)),
+    [items]
+  );
+
+  const filteredSongs = useMemo(() => {
+    const q = songSearch.trim().toLowerCase();
+    const list = songs.filter((s) => {
+      if (onlyFavorites && !favoriteSongIds.includes(s.id)) return false;
+      if (songKeyFilter !== 'ALL' && s.original_key !== songKeyFilter) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        (s.artist ?? '').toLowerCase().includes(q) ||
+        s.content_chordpro.toLowerCase().includes(q)
+      );
+    });
+
+    return [...list].sort((a, b) => {
+      if (songSort === 'bpm_asc') return (a.bpm ?? 999) - (b.bpm ?? 999);
+      if (songSort === 'bpm_desc') return (b.bpm ?? -1) - (a.bpm ?? -1);
+      return a.title.localeCompare(b.title, 'es');
+    });
+  }, [songs, songSearch, songKeyFilter, songSort, onlyFavorites, favoriteSongIds]);
+
   async function loadGroupMembers(groupId: string) {
     if (!groupId) {
       setMembers([]);
@@ -403,6 +493,7 @@ export default function CueStageHomePage() {
       setSelectedSetlistId('');
       setItems([]);
       setSongs([]);
+      setFavoriteSongIds([]);
       return;
     }
 
@@ -418,6 +509,17 @@ export default function CueStageHomePage() {
       setSongToAddId((prev) =>
         prev && loadedSongs.some((s) => s.id === prev) ? prev : loadedSongs[0]?.id ?? ''
       );
+
+      const serverFavIds: string[] = Array.isArray(sData.favorite_song_ids)
+        ? sData.favorite_song_ids
+        : loadedSongs.filter((s) => Boolean(s.is_favorite)).map((s) => s.id);
+
+      setFavoriteSongIds(serverFavIds);
+      try {
+        window.localStorage.setItem(FAVORITE_SONGS_KEY, JSON.stringify(serverFavIds));
+      } catch {
+        // Ignorar errores de escritura
+      }
     }
 
     if (setlistsRes.ok) {
@@ -587,7 +689,7 @@ export default function CueStageHomePage() {
     }
   }
 
-  async function handleLogout() {
+async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
     setUser(null);
     setIsReviewer(false);
@@ -600,6 +702,8 @@ export default function CueStageHomePage() {
     setItems([]);
     setSetlists([]);
     setSelectedSetlistId('');
+    setSongs([]);
+    setFavoriteSongIds([]);
     setStatusMessage('');
   }
 
@@ -2708,51 +2812,215 @@ export default function CueStageHomePage() {
                 </form>
               )}
 
-              <section style={{ ...palette.cardStyle, padding: '20px' }}>
-                <h2 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 800 }}>
-                  Repertorio del grupo ({songs.length})
-                </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '10px' }}>
-                  {songs.map((s) => (
-                    <div
-                      key={s.id}
+              <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                  <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                    Repertorio del grupo ({filteredSongs.length}
+                    {filteredSongs.length !== songs.length ? ` / ${songs.length}` : ''})
+                  </h2>
+
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setOnlyFavorites((v) => !v)}
                       style={{
-                        padding: '12px 14px',
-                        borderRadius: '12px',
-                        border: `1px solid ${palette.borderColor}`,
-                        backgroundColor: palette.subtleSurface,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '8px',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: `1px solid ${onlyFavorites ? '#4f46e5' : palette.secondaryBtnBorder}`,
+                        backgroundColor: onlyFavorites ? palette.pillBg : palette.secondaryBtnBg,
+                        color: onlyFavorites ? palette.pillText : palette.textPrimary,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
                       }}
                     >
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
-                        <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
-                          {s.artist ?? 'Sin artista'} · Tono {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
-                        </div>
-                      </div>
-                      {isDirector && (
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          <button
-                            type="button"
-                            onClick={() => startEditingSong(s)}
-                            style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: 'pointer' }}
-                          >
-                            Editar
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSong(s.id, s.title)}
-                            style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer' }}
-                          >
-                            Eliminar
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                      {onlyFavorites ? '♥ Guardadas' : '♡ Guardadas'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSongViewMode('table')}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: `1px solid ${songViewMode === 'table' ? '#2563eb' : palette.secondaryBtnBorder}`,
+                        backgroundColor: songViewMode === 'table' ? palette.activeSetlistBg : palette.secondaryBtnBg,
+                        color: palette.textPrimary,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Tabla
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSongViewMode('cards')}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: `1px solid ${songViewMode === 'cards' ? '#2563eb' : palette.secondaryBtnBorder}`,
+                        backgroundColor: songViewMode === 'cards' ? palette.activeSetlistBg : palette.secondaryBtnBg,
+                        color: palette.textPrimary,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Tarjetas
+                    </button>
+                  </div>
                 </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) 140px 175px', gap: '8px' }}>
+                  <input
+                    placeholder="Buscar por título, artista o letra..."
+                    value={songSearch}
+                    onChange={(e) => setSongSearch(e.target.value)}
+                    style={palette.inputStyle}
+                  />
+                  <select value={songKeyFilter} onChange={(e) => setSongKeyFilter(e.target.value)} style={palette.inputStyle}>
+                    <option value="ALL">Tono: Todos</option>
+                    {MUSICAL_KEYS.map((k) => (
+                      <option key={k} value={k}>{k}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={songSort}
+                    onChange={(e) => setSongSort(e.target.value as 'title_asc' | 'bpm_asc' | 'bpm_desc')}
+                    style={palette.inputStyle}
+                  >
+                    <option value="title_asc">Orden: A–Z</option>
+                    <option value="bpm_asc">Tempo: menor a mayor</option>
+                    <option value="bpm_desc">Tempo: mayor a menor</option>
+                  </select>
+                </div>
+
+                {filteredSongs.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                    No hay canciones que coincidan con el filtro.
+                  </p>
+                ) : songViewMode === 'table' ? (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                      <thead>
+                        <tr style={{ borderBottom: `1px solid ${palette.borderColor}`, color: palette.textSecondary, textAlign: 'left' }}>
+                          <th style={{ padding: '10px 8px' }}>Título</th>
+                          <th style={{ padding: '10px 8px' }}>Artista</th>
+                          <th style={{ padding: '10px 8px' }}>Tono</th>
+                          <th style={{ padding: '10px 8px' }}>BPM</th>
+                          <th style={{ padding: '10px 8px' }}>Evento activo</th>
+                          <th style={{ padding: '10px 8px', textAlign: 'right' }}>Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSongs.map((s) => {
+                          const isFav = favoriteSongIds.includes(s.id);
+                          const inEvent = usedSongIdsInActiveEvent.has(s.id);
+                          return (
+                            <tr key={s.id} style={{ borderBottom: `1px solid ${palette.borderColor}` }}>
+                              <td style={{ padding: '10px 8px', fontWeight: 700 }}>{s.title}</td>
+                              <td style={{ padding: '10px 8px', color: palette.textSecondary }}>{s.artist ?? 'Sin artista'}</td>
+                              <td style={{ padding: '10px 8px' }}>
+                                <span className="mono" style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
+                                  {s.original_key}
+                                </span>
+                              </td>
+                              <td className="mono" style={{ padding: '10px 8px' }}>{s.bpm ?? '—'}</td>
+                              <td style={{ padding: '10px 8px', color: palette.textSecondary }}>
+                                {inEvent ? 'En setlist' : 'Disponible'}
+                              </td>
+                              <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', gap: '6px' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleFavoriteSong(s.id)}
+                                    title={isFav ? 'Quitar de guardadas' : 'Guardar canción'}
+                                    style={{ padding: '5px 8px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: 'pointer' }}
+                                  >
+                                    {isFav ? '♥' : '♡'}
+                                  </button>
+                                  {isDirector && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => startEditingSong(s)}
+                                        style={{ padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, fontWeight: 700, cursor: 'pointer' }}
+                                      >
+                                        Editar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSong(s.id, s.title)}
+                                        style={{ padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, fontWeight: 700, cursor: 'pointer' }}
+                                      >
+                                        Eliminar
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '10px' }}>
+                    {filteredSongs.map((s) => {
+                      const isFav = favoriteSongIds.includes(s.id);
+                      return (
+                        <div
+                          key={s.id}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: '12px',
+                            border: `1px solid ${palette.borderColor}`,
+                            backgroundColor: palette.subtleSurface,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <div>
+                              <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
+                              <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
+                                {s.artist ?? 'Sin artista'} · Tono {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleFavoriteSong(s.id)}
+                              title={isFav ? 'Quitar de guardadas' : 'Guardar canción'}
+                              style={{ border: 'none', background: 'transparent', color: palette.textPrimary, cursor: 'pointer', fontSize: '15px' }}
+                            >
+                              {isFav ? '♥' : '♡'}
+                            </button>
+                          </div>
+                          {isDirector && (
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                onClick={() => startEditingSong(s)}
+                                style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: 'pointer' }}
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSong(s.id, s.title)}
+                                style={{ fontSize: '12px', fontWeight: 700, padding: '5px 9px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer' }}
+                              >
+                                Eliminar
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             </div>
           )}

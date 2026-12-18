@@ -39,38 +39,64 @@ export async function GET(request: NextRequest) {
 
       const songs = q
         ? await sql`
-            SELECT * FROM songs
-            WHERE group_id = ${groupId}
-              AND (title ILIKE ${'%' + q + '%'} OR COALESCE(artist, '') ILIKE ${'%' + q + '%'})
-            ORDER BY title ASC
+            SELECT
+              s.*,
+              (sf.song_id IS NOT NULL) AS is_favorite
+            FROM songs s
+            LEFT JOIN song_favorites sf
+              ON sf.song_id = s.id AND sf.user_id = ${user.id}
+            WHERE s.group_id = ${groupId}
+              AND (s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'})
+            ORDER BY s.title ASC
           `
         : await sql`
-            SELECT * FROM songs
-            WHERE group_id = ${groupId}
-            ORDER BY title ASC
+            SELECT
+              s.*,
+              (sf.song_id IS NOT NULL) AS is_favorite
+            FROM songs s
+            LEFT JOIN song_favorites sf
+              ON sf.song_id = s.id AND sf.user_id = ${user.id}
+            WHERE s.group_id = ${groupId}
+            ORDER BY s.title ASC
           `;
 
-      return NextResponse.json({ songs });
+      const favoriteSongIds = songs
+        .filter((s) => Boolean(s.is_favorite))
+        .map((s) => s.id as string);
+
+      return NextResponse.json({ songs, favorite_song_ids: favoriteSongIds });
     }
 
     const songs = q
       ? await sql`
-          SELECT s.*
+          SELECT
+            s.*,
+            (sf.song_id IS NOT NULL) AS is_favorite
           FROM songs s
           INNER JOIN group_members gm
             ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
+          LEFT JOIN song_favorites sf
+            ON sf.song_id = s.id AND sf.user_id = ${user.id}
           WHERE s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'}
           ORDER BY s.title ASC
         `
       : await sql`
-          SELECT s.*
+          SELECT
+            s.*,
+            (sf.song_id IS NOT NULL) AS is_favorite
           FROM songs s
           INNER JOIN group_members gm
             ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
+          LEFT JOIN song_favorites sf
+            ON sf.song_id = s.id AND sf.user_id = ${user.id}
           ORDER BY s.title ASC
         `;
 
-    return NextResponse.json({ songs });
+    const favoriteSongIds = songs
+      .filter((s) => Boolean(s.is_favorite))
+      .map((s) => s.id as string);
+
+    return NextResponse.json({ songs, favorite_song_ids: favoriteSongIds });
   } catch (error) {
     console.error('GET /api/songs:', error);
     return NextResponse.json({ error: 'Error al listar canciones' }, { status: 500 });
@@ -145,7 +171,7 @@ export async function POST(request: NextRequest) {
       RETURNING *
     `;
 
-    return NextResponse.json({ song }, { status: 201 });
+    return NextResponse.json({ song: { ...song, is_favorite: false } }, { status: 201 });
   } catch (error) {
     console.error('POST /api/songs:', error);
     return NextResponse.json({ error: 'Error al crear canción' }, { status: 500 });
