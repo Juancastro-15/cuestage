@@ -84,7 +84,7 @@ export async function POST(
     let alreadyExisted = Boolean(existingSong);
 
     if (!groupSong) {
-      const clonedSongId = `song-${crypto.randomUUID()}`;
+      const clonedSongId = crypto.randomUUID();
 
       try {
         const [inserted] = await sql`
@@ -101,7 +101,7 @@ export async function POST(
             source_global_song_id
           )
           VALUES (
-            ${clonedSongId},
+            ${clonedSongId}::uuid,
             ${globalSong.title},
             ${globalSong.artist ?? null},
             ${globalSong.original_key},
@@ -109,7 +109,7 @@ export async function POST(
             ${globalSong.time_signature ?? '4/4'},
             ${globalSong.content_chordpro},
             ${globalSong.general_notes ?? null},
-            ${groupId},
+            ${groupId}::uuid,
             ${globalSong.id}
           )
           RETURNING *
@@ -157,7 +157,7 @@ export async function POST(
       `;
       const nextPos = Number(posRow?.next_pos ?? 1);
 
-      const itemId = `sli-${crypto.randomUUID()}`;
+      const itemId = crypto.randomUUID();
 
       const [insertedItem] = await sql`
         INSERT INTO setlist_items (
@@ -165,17 +165,17 @@ export async function POST(
           setlist_id,
           song_id,
           position,
-          effective_key,
-          effective_bpm,
+          target_key,
+          bpm_override,
           director_cues
         )
         VALUES (
-          ${itemId},
-          ${setlistId},
-          ${groupSong.id},
+          ${itemId}::uuid,
+          ${setlistId}::uuid,
+          ${groupSong.id}::uuid,
           ${nextPos},
-          ${targetKey ?? groupSong.original_key},
-          ${bpmOverride ?? groupSong.bpm ?? null},
+          ${targetKey ?? null},
+          ${bpmOverride ?? null},
           ${directorCues ?? null}
         )
         RETURNING *
@@ -189,12 +189,28 @@ export async function POST(
       alreadyExisted,
     });
   } catch (error) {
-    console.error('POST /api/library/[id]/adopt:', error);
-    const code = getPgErrorCode(error);
+    const pgCode = getPgErrorCode(error);
+    const errObj = error as {
+      message?: string;
+      detail?: string;
+      cause?: { message?: string; detail?: string; code?: string };
+    };
+
+    const detail = errObj?.detail ?? errObj?.cause?.detail ?? null;
+    const message = errObj?.message ?? errObj?.cause?.message ?? 'Error interno';
+
+    console.error('POST /api/library/[id]/adopt:', {
+      code: pgCode ?? null,
+      message,
+      detail,
+      error,
+    });
+
     return NextResponse.json(
       {
         error: 'No se pudo adoptar la canción al grupo',
-        code: code ?? null,
+        code: pgCode ?? null,
+        ...(process.env.NODE_ENV !== 'production' ? { detail, message } : {}),
       },
       { status: 500 }
     );
