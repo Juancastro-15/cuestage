@@ -1709,17 +1709,33 @@ export default function CueStageHomePage() {
                 <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
                   Agregar canción al setlist
                 </div>
-                <select
-                  value={songToAddId}
-                  onChange={(e) => setSongToAddId(e.target.value)}
-                  style={inputLightStyle}
-                >
-                  {songs.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title} (Orig: {s.original_key})
-                    </option>
-                  ))}
-                </select>
+                {songs.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      backgroundColor: '#f8fafc',
+                      border: '1px dashed #cbd5e1',
+                      fontSize: '12px',
+                      color: '#64748b',
+                    }}
+                  >
+                    Este grupo aún no tiene canciones en su repertorio. Copia una desde{' '}
+                    <strong>Biblioteca</strong> o crea una con <strong>+ Nueva canción</strong>.
+                  </div>
+                ) : (
+                  <select
+                    value={songToAddId}
+                    onChange={(e) => setSongToAddId(e.target.value)}
+                    style={inputLightStyle}
+                  >
+                    {songs.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.title} (Orig: {s.original_key})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: '8px' }}>
                   <input
                     placeholder="Tono (ej. A)"
@@ -1743,6 +1759,7 @@ export default function CueStageHomePage() {
                 />
                 <button
                   type="submit"
+                  disabled={songs.length === 0}
                   style={{
                     backgroundColor: '#4f46e5',
                     color: '#ffffff',
@@ -1751,7 +1768,8 @@ export default function CueStageHomePage() {
                     borderRadius: '8px',
                     fontWeight: 700,
                     fontSize: '13px',
-                    cursor: 'pointer',
+                    cursor: songs.length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: songs.length === 0 ? 0.55 : 1,
                   }}
                 >
                   Añadir al setlist
