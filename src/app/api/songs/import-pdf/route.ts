@@ -1,10 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
-import pdfParse from 'pdf-parse';
+import * as pdfParseModule from 'pdf-parse';
 import { parsePdfTextToChordPro } from '@/lib/pdf-chordpro';
 
 export const runtime = 'nodejs';
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+
+async function extractPdfText(buffer: Buffer): Promise<string> {
+  const mod = pdfParseModule as unknown as {
+    PDFParse?: new (opts: { data: Uint8Array }) => {
+      getText: () => Promise<{ text?: string } | string>;
+      destroy?: () => Promise<void> | void;
+    };
+    default?: (buf: Buffer) => Promise<{ text?: string }>;
+  };
+
+  if (typeof mod.PDFParse === 'function') {
+    const parser = new mod.PDFParse({ data: new Uint8Array(buffer) });
+    try {
+      const result = await parser.getText();
+      if (typeof result === 'string') return result;
+      return result?.text ?? '';
+    } finally {
+      await parser.destroy?.();
+    }
+  }
+
+  if (typeof mod.default === 'function') {
+    const parsed = await mod.default(buffer);
+    return parsed?.text ?? '';
+  }
+
+  throw new Error('Unsupported pdf-parse export shape');
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -26,8 +54,8 @@ export async function POST(req: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const parsedPdf = await pdfParse(buffer);
-    const song = parsePdfTextToChordPro(parsedPdf.text || '', file.name);
+    const rawText = await extractPdfText(buffer);
+    const song = parsePdfTextToChordPro(rawText, file.name);
 
     if (!song.hasExtractedText) {
       return NextResponse.json(
