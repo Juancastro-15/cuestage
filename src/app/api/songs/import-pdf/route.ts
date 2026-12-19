@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { extractText, getDocumentProxy } from 'unpdf';
 import { parsePdfTextToChordPro } from '@/lib/pdf-chordpro';
 
 export const runtime = 'nodejs';
@@ -6,44 +7,59 @@ export const maxDuration = 30;
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 
-function ensurePdfGlobals() {
-  const g = globalThis as Record<string, unknown>;
-  if (!g.DOMMatrix) g.DOMMatrix = class DOMMatrix {};
-  if (!g.ImageData) g.ImageData = class ImageData {};
-  if (!g.Path2D) g.Path2D = class Path2D {};
-}
+export async function POST(req: NextRequest) {
+  let formData: FormData;
+  try {
+    formData = await req.formData();
+  } catch {
+    return NextResponse.json(
+      { error: 'No se pudo leer el formulario multipart.' },
+      { status: 400 }
+    );
+  }
 
-async function extractPdfText(buffer: Buffer): Promise<string> {
-  ensurePdfGlobals();
+  const file = formData.get('file');
+  if (!(file instanceof File)) {
+    return NextResponse.json({ error: 'Debes adjuntar un archivo PDF.' }, { status: 400 });
+  }
 
-  const pdfParseModule = await import('pdf-parse');
-  const bytes = new Uint8Array(buffer);
-  const mod = pdfParseModule as unknown as {
-    PDFParse?: new (opts: Record<string, unknown>) => {
-      getText: () => Promise<{ text?: string } | string>;
-      destroy?: () => Promise<void> | void;
-    };
-    default?: (buf: Buffer) => Promise<{ text?: string }>;
-  };
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  if (!isPdf) {
+    return NextResponse.json({ error: 'Solo se admiten archivos .pdf.' }, { status: 400 });
+  }
 
-  if (typeof mod.PDFParse === 'function') {
-    const parser = new mod.PDFParse({
-      data: bytes,
-      useWorkerFetch: false,
-      isEvalSupported: false,
-    });
-    try {
-      const result = await parser.getText();
-      return typeof result === 'string' ? result : result?.text ?? '';
-    } finally {
-      await parser.destroy?.().catch(() => {});
+  if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+    return NextResponse.json(
+      { error: 'El PDF está vacío o supera el límite de 10 MB.' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pdf = await getDocumentProxy(bytes);
+    const { text } = await extractText(pdf, { mergePages: true });
+    const rawText = Array.isArray(text) ? text.join('\n') : (text ?? '');
+
+    const song = parsePdfTextToChordPro(rawText, file.name);
+
+    if (!song.hasExtractedText) {
+      return NextResponse.json(
+        {
+          error:
+            'El PDF no contiene texto seleccionable (parece escaneado). Usa ChordPro o pega la letra en el editor.',
+          song,
+        },
+        { status: 422 }
+      );
     }
-  }
 
-  if (typeof mod.default === 'function') {
-    const parsed = await mod.default(buffer);
-    return parsed?.text ?? '';
+    return NextResponse.json({ song });
+  } catch (err) {
+    console.error('[import-pdf] Error procesando PDF con unpdf:', err);
+    return NextResponse.json(
+      { error: 'No se pudo procesar el archivo PDF.' },
+      { status: 500 }
+    );
   }
-
-  throw new Error('No se encontró una exportación compatible de pdf-parse');
 }
