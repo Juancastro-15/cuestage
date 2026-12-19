@@ -77,3 +77,4 @@ export async function POST(req: NextRequest) {
         : 'No se pudo procesar el archivo PDF.';
     return NextResponse.json({ error: message }, { status: 500 });
   }
+}
