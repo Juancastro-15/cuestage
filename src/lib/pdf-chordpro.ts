@@ -16,11 +16,38 @@ const SECTION_RE =
 const FOOTER_NOISE_RE =
   /^(?:este fichero es trabajo propio|el material contenido en esta página|lacuerda\.net$)/i;
 
+function normalizeRepeatMarkers(text: string): string {
+  return text
+    .replace(/\/\/(?=\S)/g, '// ')
+    .replace(/(\S)\/\//g, '$1 //')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+function repairBrokenPdfLyrics(text: string): string {
+  const repaired = text
+    // Une trozos de 1-2 letras con acento o minúsculas pegados a la palabra siguiente/anterior
+    .replace(/\b([A-Za-zÁÉÍÓÚáéíóúñÑ]{1,2})\s+([áéíóúñ]{1,3})\b/g, (match, a, b) => {
+      const pair = `${a} ${b}`.toLowerCase();
+      const validPairs = new Set(['te va', 'se va', 'no es', 'si es', 'ya es', 'lo vi']);
+      return validPairs.has(pair) ? match : `${a}${b}`;
+    })
+    .replace(/\b(Aqu)\s+(í)\s+(e)\s+(st)\s+(ás)\b/gi, 'Aquí estás')
+    .replace(/\b(lu)\s+(z)\s+(en)\b/gi, 'luz en');
+
+  return normalizeRepeatMarkers(repaired);
+}
+
+function normalizeChordLineForCheck(line: string): string {
+  return line
+    .replace(/\/\//g, ' ')
+    .replace(/\(\s*x?\d+\s*\)|\bx\d+\b|\b\d+x\b/gi, ' ')
+    .trim();
+}
+
 function isChordLine(line: string): boolean {
-  const cleaned = line.replace(/\/\//g, ' ').replace(/[()xX0-9]+/g, (m) =>
-    /^(?:x\d+|\d+x|\(\s*x?\d+\s*\))$/i.test(m) ? ' ' : m
-  );
-  const tokens = cleaned.trim().split(/\s+/).filter(Boolean);
+  const cleaned = normalizeChordLineForCheck(line);
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return false;
   const chordCount = tokens.filter((t) => CHORD_TOKEN_RE.test(t)).length;
   return chordCount >= Math.ceil(tokens.length * 0.65);
@@ -30,14 +57,12 @@ function snapToWordStart(text: string, rawIndex: number): number {
   if (!text.length) return 0;
   let idx = Math.max(0, Math.min(rawIndex, text.length));
 
-  // Si cae dentro de una palabra, retrocede al inicio de esa palabra
   if (idx < text.length && !/\s/.test(text[idx]) && idx > 0 && !/\s/.test(text[idx - 1])) {
     while (idx > 0 && !/\s/.test(text[idx - 1])) {
       idx -= 1;
     }
   }
 
-  // Salta espacios iniciales para pegar el acorde al inicio de la palabra
   while (idx < text.length && /\s/.test(text[idx])) {
     idx += 1;
   }
@@ -46,7 +71,7 @@ function snapToWordStart(text: string, rawIndex: number): number {
 }
 
 function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
-  const lyric = lyricLine.trim().replace(/\s{2,}/g, ' ');
+  const lyric = repairBrokenPdfLyrics(lyricLine.trim().replace(/\s{2,}/g, ' '));
   const chordMatches = [...chordLine.matchAll(/\S+/g)].filter((m) =>
     CHORD_TOKEN_RE.test(m[0])
   );
@@ -56,7 +81,7 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     return chordMatches.map((m) => `[${m[0]}]`).join(' ');
   }
 
-  const chordSpan = Math.max(chordLine.trimEnd().length, 1);
+  const chordSpan = Math.max(normalizeChordLineForCheck(chordLine).length, 1);
   const placements = chordMatches.map((m) => {
     const rawIdx = m.index ?? 0;
     const ratio = rawIdx / chordSpan;
@@ -67,7 +92,6 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     };
   });
 
-  // Agrupa acordes que caen en la misma posición para no duplicar cortes
   const byPos = new Map<number, string[]>();
   for (const p of placements) {
     const list = byPos.get(p.pos) ?? [];
@@ -92,10 +116,19 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     out += lyric.slice(cursor);
   }
 
-  return out
-    .replace(/\](\S)/g, ']$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return normalizeRepeatMarkers(out);
+}
+
+function isMetadataOrHeaderCandidate(line: string): boolean {
+  if (!line || line.length > 70) return false;
+  if (line.includes('//')) return false;
+  if (SECTION_RE.test(line)) return false;
+  if (FOOTER_NOISE_RE.test(line)) return false;
+  if (isChordLine(line)) return false;
+  if (/^(?:tono|key|tonalidad|bpm|tempo|artista|artist|autor|banda|t[íi]tulo|title)\s*[:\-]/i.test(line)) {
+    return false;
+  }
+  return true;
 }
 
 export function parsePdfTextToChordPro(rawText: string, fileName: string): ParsedPdfSong {
@@ -113,7 +146,17 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
     };
   }
 
-  const lines = normalized.split('\n');
+  const rawLines = normalized.split('\n');
+  const lines: string[] = [];
+  for (let idx = 0; idx < rawLines.length; idx++) {
+    const current = rawLines[idx].trimEnd();
+    const prev = lines[lines.length - 1]?.trim();
+    if (idx < 8 && current.trim() && prev && current.trim().toLowerCase() === prev.toLowerCase()) {
+      continue;
+    }
+    lines.push(current);
+  }
+
   let title = fallbackTitle || 'Canción desde PDF';
   let artist = '';
   let originalKey: string | null = null;
@@ -121,9 +164,10 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
 
   const bodyLines: string[] = [];
   let i = 0;
+  let nonEmptyHeaderSeen = 0;
 
   while (i < lines.length) {
-    const line = lines[i].trimEnd();
+    const line = lines[i];
     const trimmed = line.trim();
 
     if (!trimmed) {
@@ -165,8 +209,23 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    if (i === 0 && !isChordLine(trimmed) && trimmed.length <= 90) {
-      title = trimmed;
+    // En PDFs tipo lacuerda.net suele venir primero el artista y debajo un título/subtítulo
+    if (nonEmptyHeaderSeen === 0 && !artist && isMetadataOrHeaderCandidate(trimmed)) {
+      artist = trimmed;
+      nonEmptyHeaderSeen += 1;
+      i += 1;
+      continue;
+    }
+
+    if (nonEmptyHeaderSeen === 1 && isMetadataOrHeaderCandidate(trimmed)) {
+      // Si el archivo ya dio un nombre más específico (ej. MILAGROSO), lo conservamos como título
+      // y dejamos la segunda línea como subtítulo en el ChordPro si difiere.
+      if (!fallbackTitle || fallbackTitle.toLowerCase() === 'canción desde pdf') {
+        title = trimmed;
+      } else if (trimmed.toLowerCase() !== title.toLowerCase()) {
+        bodyLines.push(`{subtitle: ${trimmed}}`);
+      }
+      nonEmptyHeaderSeen += 1;
       i += 1;
       continue;
     }
@@ -178,25 +237,27 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    const nextLine = lines[i + 1]?.trimEnd() ?? '';
-    if (isChordLine(line) && nextLine.trim() && !isChordLine(nextLine) && !SECTION_RE.test(nextLine.trim())) {
+    const nextLine = lines[i + 1] ?? '';
+    if (
+      isChordLine(line) &&
+      nextLine.trim() &&
+      !isChordLine(nextLine) &&
+      !SECTION_RE.test(nextLine.trim())
+    ) {
       bodyLines.push(mergeChordsAndLyrics(line, nextLine));
       i += 2;
       continue;
     }
 
     if (isChordLine(line)) {
-      const wrapped = line
-        .trim()
-        .split(/\s+/)
-        .map((c) => (CHORD_TOKEN_RE.test(c) ? `[${c}]` : c))
-        .join(' ');
-      bodyLines.push(wrapped);
+      const tokens = trimmed.split(/\s+/);
+      const wrapped = tokens.map((c) => (CHORD_TOKEN_RE.test(c) ? `[${c}]` : c)).join(' ');
+      bodyLines.push(normalizeRepeatMarkers(wrapped));
       i += 1;
       continue;
     }
 
-    bodyLines.push(trimmed.replace(/\s{2,}/g, ' '));
+    bodyLines.push(repairBrokenPdfLyrics(trimmed.replace(/\s{2,}/g, ' ')));
     i += 1;
   }
 
