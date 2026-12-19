@@ -69,10 +69,11 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ song });
-  } catch {
-    return NextResponse.json(
-      { error: 'No se pudo procesar el archivo PDF.' },
-      { status: 500 }
-    );
+  } catch (err) {
+    console.error('[import-pdf] Error procesando PDF:', err);
+    const message =
+      process.env.NODE_ENV !== 'production' && err instanceof Error
+        ? `No se pudo procesar el PDF: ${err.message}`
+        : 'No se pudo procesar el archivo PDF.';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-}
