@@ -7,6 +7,7 @@ interface NewSongSplitButtonProps {
   isDark?: boolean;
   onAddManual: () => void;
   onImportChordProFile: (file: File) => void;
+  onImportPdfFile: (file: File) => void;
   onNotifyUnavailable?: (source: string) => void;
 }
 
@@ -15,11 +16,13 @@ export function NewSongSplitButton({
   isDark = false,
   onAddManual,
   onImportChordProFile,
+  onImportPdfFile,
   onNotifyUnavailable,
 }: NewSongSplitButtonProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -69,6 +72,18 @@ export function NewSongSplitButton({
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) onImportChordProFile(file);
+        }}
+      />
+
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onImportPdfFile(file);
         }}
       />
 
@@ -169,7 +184,20 @@ export function NewSongSplitButton({
             IMPORTAR DESDE
           </div>
 
-          {(['PDF', 'Planning Center', 'OnSong'] as const).map((src) => (
+          <button
+            type="button"
+            role="menuitem"
+            style={menuItemStyle}
+            onClick={() => {
+              setOpen(false);
+              pdfInputRef.current?.click();
+            }}
+          >
+            <span style={{ width: '16px', textAlign: 'center', fontSize: '12px' }}>📄</span>
+            <span>PDF</span>
+          </button>
+
+          {(['Planning Center', 'OnSong'] as const).map((src) => (
             <button
               key={src}
               type="button"

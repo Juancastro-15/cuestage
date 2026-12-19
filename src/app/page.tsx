@@ -1131,6 +1131,49 @@ export default function CueStageHomePage() {
     }
   }
 
+  async function handleImportPdfFile(file: File) {
+    setStatusMessage(`Extrayendo texto de "${file.name}"...`);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch('/api/songs/import-pdf', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.song) {
+        setStatusMessage(data.error || 'No se pudo importar el PDF.');
+        return;
+      }
+
+      const song = data.song as {
+        title: string;
+        artist: string;
+        originalKey: string | null;
+        bpm: string;
+        chordpro: string;
+      };
+
+      setEditingSongId(null);
+      setNewTitle((song.title || file.name.replace(/\.pdf$/i, '')).slice(0, 180));
+      setNewArtist((song.artist || '').slice(0, 140));
+      if (song.originalKey && MUSICAL_KEYS.includes(song.originalKey)) {
+        setNewOriginalKey(song.originalKey);
+      }
+      if (song.bpm) {
+        setNewBpm(song.bpm);
+      }
+      setNewChordPro(song.chordpro);
+      setShowNewSongForm(true);
+      setActiveNav('canciones');
+      setStatusMessage(`Importado "${file.name}". Revisa acordes y guarda.`);
+    } catch {
+      setStatusMessage('Error de red al importar el PDF.');
+    }
+  }
+
   async function handleSubmitSongForm(e: React.FormEvent) {
     e.preventDefault();
     if (!newTitle.trim() || !newChordPro.trim() || !isDirector || !selectedGroupId) return;
@@ -2815,6 +2858,7 @@ export default function CueStageHomePage() {
                       setShowNewSongForm(true);
                     }}
                     onImportChordProFile={handleImportChordProFile}
+                    onImportPdfFile={handleImportPdfFile}
                     onNotifyUnavailable={(msg) => setStatusMessage(msg)}
                   />
                 )}
