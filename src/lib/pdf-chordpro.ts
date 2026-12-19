@@ -70,6 +70,32 @@ function snapToWordStart(text: string, rawIndex: number): number {
   return idx;
 }
 
+function findChordAnchorIndex(lyric: string, rawIndex: number, chordSpan: number): number {
+  if (!lyric.length) return 0;
+
+  // Ancla acordes pegados al margen izquierdo al inicio de la letra
+  if (rawIndex <= 2) return 0;
+
+  const ratio = Math.min(1, Math.max(0, rawIndex / Math.max(chordSpan, 1)));
+  const approx = Math.round(ratio * lyric.length);
+
+  // Busca el inicio de palabra más cercano dentro de una tolerancia razonable
+  let best = approx;
+  let bestDist = Infinity;
+
+  for (let i = 0; i < lyric.length; i++) {
+    const isWordStart = i === 0 || (/\S/.test(lyric[i]) && /\s/.test(lyric[i - 1]));
+    if (!isWordStart) continue;
+    const dist = Math.abs(i - approx);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = i;
+    }
+  }
+
+  return bestDist <= 4 ? best : snapToWordStart(lyric, approx);
+}
+
 function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
   const lyric = repairBrokenPdfLyrics(lyricLine.trim().replace(/\s{2,}/g, ' '));
   const chordMatches = [...chordLine.matchAll(/\S+/g)].filter((m) =>
@@ -81,14 +107,12 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     return chordMatches.map((m) => `[${m[0]}]`).join(' ');
   }
 
-  const chordSpan = Math.max(normalizeChordLineForCheck(chordLine).length, 1);
+  const chordSpan = Math.max(chordLine.trimEnd().length, 1);
   const placements = chordMatches.map((m) => {
     const rawIdx = m.index ?? 0;
-    const ratio = rawIdx / chordSpan;
-    const mappedIndex = Math.round(ratio * lyric.length);
     return {
       chord: m[0],
-      pos: snapToWordStart(lyric, mappedIndex),
+      pos: findChordAnchorIndex(lyric, rawIdx, chordSpan),
     };
   });
 
@@ -125,7 +149,11 @@ function isMetadataOrHeaderCandidate(line: string): boolean {
   if (SECTION_RE.test(line)) return false;
   if (FOOTER_NOISE_RE.test(line)) return false;
   if (isChordLine(line)) return false;
-  if (/^(?:tono|key|tonalidad|bpm|tempo|artista|artist|autor|banda|t[íi]tulo|title)\s*[:\-]/i.test(line)) {
+  if (
+    /^(?:tono|key|tonalidad|bpm|tempo|artista|artist|autor|banda|t[íi]tulo|title)\s*[:\-]/i.test(
+      line
+    )
+  ) {
     return false;
   }
   return true;
@@ -218,8 +246,6 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
     }
 
     if (nonEmptyHeaderSeen === 1 && isMetadataOrHeaderCandidate(trimmed)) {
-      // Si el archivo ya dio un nombre más específico (ej. MILAGROSO), lo conservamos como título
-      // y dejamos la segunda línea como subtítulo en el ChordPro si difiere.
       if (!fallbackTitle || fallbackTitle.toLowerCase() === 'canción desde pdf') {
         title = trimmed;
       } else if (trimmed.toLowerCase() !== title.toLowerCase()) {
