@@ -14,12 +14,12 @@ const SECTION_RE =
   /^(?:intro|verso(?:\s+\d+)?|pre\s*-?\s*coro|coro(?:\s+\d+)?|puente(?:\s+\d+)?|solo(?:\s+\d+)?|interludio|final|outro|tag|coro\s+final)$/i;
 
 const FOOTER_NOISE_RE =
-  /^(?:este fichero es trabajo propio|el material contenido en esta página|lacuerda\.net$)/i;
+  /^(?:este fichero es trabajo propio|el material contenido en esta página|para exclusivo uso privado|por lo que se prohibe|lacuerda\.net$|[×x]\s*$)/i;
 
 function normalizeRepeatMarkers(text: string): string {
   return text
-    .replace(/\/\/\s+/g, '// ')
-    .replace(/\s+\/\//g, ' //')
+    .replace(/\/\/(?=\S)/g, '// ')
+    .replace(/(\S)\/\//g, '$1 //')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
@@ -40,6 +40,7 @@ function repairBrokenPdfLyrics(text: string): string {
 function normalizeChordLineForCheck(line: string): string {
   return line
     .replace(/\/\//g, ' ')
+    .replace(/\|/g, ' ')
     .replace(/\(\s*x?\d+\s*\)|\bx\d+\b|\b\d+x\b/gi, ' ')
     .trim();
 }
@@ -52,16 +53,52 @@ function isChordLine(line: string): boolean {
   return chordCount >= Math.ceil(tokens.length * 0.65);
 }
 
+function isFooterNoise(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (FOOTER_NOISE_RE.test(trimmed)) return true;
+  if (/prohibe su reproducci[oó]n|fines comerciales|retransmisi[oó]n/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function parseMetadataFromFileName(fileName: string): { title: string; artist: string } {
+  const base = fileName
+    .replace(/\.pdf$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s*\bacordes\b\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (!base) {
+    return { title: 'Canción desde PDF', artist: '' };
+  }
+
+  // Formato común de lacuerda.net: "MILAGROSO, Leeland Acordes.pdf"
+  const commaParts = base.split(',').map((p) => p.trim()).filter(Boolean);
+  if (commaParts.length >= 2) {
+    return {
+      title: commaParts[0],
+      artist: commaParts.slice(1).join(', '),
+    };
+  }
+
+  return { title: base, artist: '' };
+}
+
 interface WordSpan {
   start: number;
   end: number;
+  text: string;
 }
 
 function getWordSpans(text: string): WordSpan[] {
   const spans: WordSpan[] = [];
   for (const match of text.matchAll(/\S+/g)) {
     const start = match.index ?? 0;
-    spans.push({ start, end: start + match[0].length });
+    const word = match[0];
+    spans.push({ start, end: start + word.length, text: word });
   }
   return spans;
 }
@@ -77,34 +114,42 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     return chordMatches.map((m) => `[${m[0]}]`).join(' ');
   }
 
-  const spans = getWordSpans(lyric);
+  const allSpans = getWordSpans(lyric);
+  // Excluimos marcadores "//" como ancla preferente para que el acorde caiga en la palabra
+  const lyricSpans = allSpans.filter((s) => s.text !== '//');
+  const spans = lyricSpans.length > 0 ? lyricSpans : allSpans;
+
   if (spans.length === 0) return lyric;
 
   const chordSpan = Math.max(chordLine.trimEnd().length, 1);
+  let lastSpanIdx = -1;
 
-  // Mapea cada acorde al índice de inicio de la palabra más cercana por proporción
   const placements = chordMatches.map((m, idx) => {
     const rawIdx = m.index ?? 0;
+
     if (idx === 0 && rawIdx <= 3) {
+      lastSpanIdx = 0;
       return { chord: m[0], pos: spans[0].start };
     }
 
     const ratio = Math.min(1, Math.max(0, rawIdx / chordSpan));
     const targetChar = ratio * lyric.length;
 
-    let bestSpan = spans[0];
+    let bestIdx = Math.max(0, lastSpanIdx);
     let bestDist = Infinity;
 
-    for (const span of spans) {
-      // Penaliza ligeramente caer justo en medio de una palabra si hay inicio cercano
-      const dist = Math.abs(span.start - targetChar);
+    for (let s = 0; s < spans.length; s++) {
+      // Evita que acordes distintos se monten en la misma palabra si quedan palabras adelante
+      if (s <= lastSpanIdx && lastSpanIdx < spans.length - 1) continue;
+      const dist = Math.abs(spans[s].start - targetChar);
       if (dist < bestDist) {
         bestDist = dist;
-        bestSpan = span;
+        bestIdx = s;
       }
     }
 
-    return { chord: m[0], pos: bestSpan.start };
+    lastSpanIdx = bestIdx;
+    return { chord: m[0], pos: spans[bestIdx].start };
   });
 
   const byPos = new Map<number, string[]>();
@@ -138,7 +183,7 @@ function isMetadataOrHeaderCandidate(line: string): boolean {
   if (!line || line.length > 70) return false;
   if (line.includes('//')) return false;
   if (SECTION_RE.test(line)) return false;
-  if (FOOTER_NOISE_RE.test(line)) return false;
+  if (isFooterNoise(line)) return false;
   if (isChordLine(line)) return false;
   if (
     /^(?:tono|key|tonalidad|bpm|tempo|artista|artist|autor|banda|t[íi]tulo|title)\s*[:\-]/i.test(
@@ -151,13 +196,13 @@ function isMetadataOrHeaderCandidate(line: string): boolean {
 }
 
 export function parsePdfTextToChordPro(rawText: string, fileName: string): ParsedPdfSong {
-  const fallbackTitle = fileName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
+  const fromFile = parseMetadataFromFileName(fileName);
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
 
   if (!normalized) {
     return {
-      title: fallbackTitle || 'Canción desde PDF',
-      artist: '',
+      title: fromFile.title,
+      artist: fromFile.artist,
       originalKey: null,
       bpm: '',
       chordpro: '',
@@ -176,14 +221,14 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
     lines.push(current);
   }
 
-  let title = fallbackTitle || 'Canción desde PDF';
-  let artist = '';
+  let title = fromFile.title;
+  let artist = fromFile.artist;
   let originalKey: string | null = null;
   let bpm = '';
 
   const bodyLines: string[] = [];
   let i = 0;
-  let nonEmptyHeaderSeen = 0;
+  let headerLinesProcessed = 0;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -195,7 +240,7 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    if (FOOTER_NOISE_RE.test(trimmed)) {
+    if (isFooterNoise(trimmed)) {
       i += 1;
       continue;
     }
@@ -228,20 +273,27 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    if (nonEmptyHeaderSeen === 0 && !artist && isMetadataOrHeaderCandidate(trimmed)) {
-      artist = trimmed;
-      nonEmptyHeaderSeen += 1;
-      i += 1;
-      continue;
-    }
-
-    if (nonEmptyHeaderSeen === 1 && isMetadataOrHeaderCandidate(trimmed)) {
-      if (!fallbackTitle || fallbackTitle.toLowerCase() === 'canción desde pdf') {
-        title = trimmed;
-      } else if (trimmed.toLowerCase() !== title.toLowerCase()) {
-        bodyLines.push(`{subtitle: ${trimmed}}`);
+    // Si la línea del encabezado coincide con el título o artista ya sacado del archivo, no la repetimos en el cuerpo
+    if (headerLinesProcessed < 3 && isMetadataOrHeaderCandidate(trimmed)) {
+      const lower = trimmed.toLowerCase();
+      if (title && lower === title.toLowerCase()) {
+        headerLinesProcessed += 1;
+        i += 1;
+        continue;
       }
-      nonEmptyHeaderSeen += 1;
+      if (artist && lower === artist.toLowerCase()) {
+        headerLinesProcessed += 1;
+        i += 1;
+        continue;
+      }
+      if (!artist) {
+        artist = trimmed;
+        headerLinesProcessed += 1;
+        i += 1;
+        continue;
+      }
+      headerLinesProcessed += 1;
+      bodyLines.push(`{comment: ${trimmed}}`);
       i += 1;
       continue;
     }
@@ -258,7 +310,8 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       isChordLine(line) &&
       nextLine.trim() &&
       !isChordLine(nextLine) &&
-      !SECTION_RE.test(nextLine.trim())
+      !SECTION_RE.test(nextLine.trim()) &&
+      !isFooterNoise(nextLine)
     ) {
       bodyLines.push(mergeChordsAndLyrics(line, nextLine));
       i += 2;
@@ -266,9 +319,14 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
     }
 
     if (isChordLine(line)) {
-      const tokens = trimmed.split(/\s+/);
-      const wrapped = tokens.map((c) => (CHORD_TOKEN_RE.test(c) ? `[${c}]` : c)).join(' ');
-      bodyLines.push(normalizeRepeatMarkers(wrapped));
+      // Mantiene barras instrumentales como "Eb | Bb | F | Gm7 | Bb (x2)" limpias
+      if (line.includes('|')) {
+        bodyLines.push(normalizeRepeatMarkers(trimmed));
+      } else {
+        const tokens = trimmed.split(/\s+/);
+        const wrapped = tokens.map((c) => (CHORD_TOKEN_RE.test(c) ? `[${c}]` : c)).join(' ');
+        bodyLines.push(normalizeRepeatMarkers(wrapped));
+      }
       i += 1;
       continue;
     }
