@@ -14,6 +14,20 @@ function normalizeSlug(title: string, artist?: string | null): string {
   return `${base || 'song'}-${crypto.randomUUID().slice(0, 6)}`;
 }
 
+function getPgErrorInfo(error: unknown) {
+  const err = (error ?? {}) as {
+    code?: string;
+    message?: string;
+    detail?: string;
+    cause?: { code?: string; message?: string; detail?: string };
+  };
+  return {
+    code: err.code ?? err.cause?.code ?? null,
+    message: err.message ?? err.cause?.message ?? 'Error interno',
+    detail: err.detail ?? err.cause?.detail ?? null,
+  };
+}
+
 export async function POST(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -44,37 +58,52 @@ export async function POST(
       );
     }
 
-    const globalSongId = `gs-${crypto.randomUUID()}`;
-    const slug = normalizeSlug(submission.title, submission.artist);
+    const normalizedTitle = String(submission.title ?? '').trim().toLowerCase();
+    const normalizedArtist = String(submission.artist ?? '').trim().toLowerCase();
 
-    // Ajusta columnas si tu global_songs tiene nombres distintos (ej. content_chordpro vs chordpro)
-    const [globalSong] = await sql`
-      INSERT INTO global_songs (
-        id,
-        slug,
-        title,
-        artist,
-        original_key,
-        bpm,
-        time_signature,
-        tags,
-        content_chordpro,
-        general_notes
-      )
-      VALUES (
-        ${globalSongId},
-        ${slug},
-        ${submission.title},
-        ${submission.artist ?? null},
-        ${submission.original_key},
-        ${submission.bpm ?? null},
-        ${submission.time_signature ?? '4/4'},
-        ${submission.tags ?? []},
-        ${submission.content_chordpro},
-        ${submission.general_notes ?? null}
-      )
-      RETURNING id, slug, title
+    const [existingGlobal] = await sql`
+      SELECT id, slug, title FROM global_songs
+      WHERE LOWER(TRIM(title)) = ${normalizedTitle}
+        AND LOWER(TRIM(COALESCE(artist, ''))) = ${normalizedArtist}
+      LIMIT 1
     `;
+
+    let globalSong = existingGlobal;
+
+    if (!globalSong) {
+      const globalSongId = `gs-${crypto.randomUUID()}`;
+      const slug = normalizeSlug(submission.title, submission.artist);
+      const tags = Array.isArray(submission.tags) ? submission.tags : [];
+
+      const [inserted] = await sql`
+        INSERT INTO global_songs (
+          id,
+          slug,
+          title,
+          artist,
+          original_key,
+          bpm,
+          time_signature,
+          tags,
+          content_chordpro,
+          general_notes
+        )
+        VALUES (
+          ${globalSongId},
+          ${slug},
+          ${submission.title},
+          ${submission.artist ?? null},
+          ${submission.original_key},
+          ${submission.bpm ?? null},
+          ${submission.time_signature ?? '4/4'},
+          ${tags},
+          ${submission.content_chordpro},
+          ${submission.general_notes ?? null}
+        )
+        RETURNING id, slug, title
+      `;
+      globalSong = inserted;
+    }
 
     const [updated] = await sql`
       UPDATE global_song_submissions
@@ -101,9 +130,16 @@ export async function POST(
       globalSong,
     });
   } catch (error) {
-    console.error('POST /api/library/submissions/[id]/approve:', error);
+    const info = getPgErrorInfo(error);
+    console.error('POST /api/library/submissions/[id]/approve:', info, error);
     return NextResponse.json(
-      { error: 'No se pudo aprobar la solicitud' },
+      {
+        error: 'No se pudo aprobar la solicitud',
+        code: info.code,
+        ...(process.env.NODE_ENV !== 'production'
+          ? { detail: info.detail, message: info.message }
+          : {}),
+      },
       { status: 500 }
     );
   }
