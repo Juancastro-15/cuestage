@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AdminUsersModal } from '@/components/AdminUsersModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { useAutoSync } from '@/hooks/useAutoSync';
 import { LibraryModal } from '@/components/LibraryModal';
 import { LibraryReviewQueue } from '@/components/LibraryReviewQueue';
 import { NewSongSplitButton } from '@/components/NewSongSplitButton';
@@ -321,6 +322,7 @@ export default function CueStageHomePage() {
   const [showNewSongForm, setShowNewSongForm] = useState(false);
   const [showSongPreview, setShowSongPreview] = useState(settings.showSongPreviewByDefault);
   const chordTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const syncRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     try {
@@ -482,6 +484,18 @@ export default function CueStageHomePage() {
   const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
   const isDirector = effectiveRole === 'director';
 
+  const isAnyEditorOpen =
+    editingEvent ||
+    Boolean(editingItemId) ||
+    showNewSongForm ||
+    settingsOpen;
+
+  useAutoSync({
+    enabled: Boolean(user && selectedGroupId && !stageMode && !isAnyEditorOpen),
+    intervalMs: 8000,
+    onSync: () => syncRef.current(),
+  });
+
   async function publishLiveStageState(nextIndex: number, nextKeyOverride: string | null) {
     if (!isDirector || !selectedSetlistId) return;
     try {
@@ -575,7 +589,11 @@ export default function CueStageHomePage() {
     }
   }
 
-  async function loadGroupContent(groupId: string, preferredSetlistId?: string) {
+  async function loadGroupContent(
+    groupId: string,
+    preferredSetlistId?: string,
+    currentSelectedSetlistId?: string
+  ) {
     if (!groupId) {
       setSetlists([]);
       setSelectedSetlistId('');
@@ -621,7 +639,8 @@ export default function CueStageHomePage() {
           : list[0]?.id || '';
 
       if (targetId) {
-        await loadSetlistDetail(targetId);
+        const baselineId = currentSelectedSetlistId ?? selectedSetlistId;
+        await loadSetlistDetail(targetId, targetId === baselineId);
       } else {
         setSelectedSetlistId('');
         setItems([]);
@@ -646,7 +665,7 @@ export default function CueStageHomePage() {
     setSelectedGroupId(nextGroupId);
     if (nextGroupId) {
       await Promise.all([
-        loadGroupContent(nextGroupId, preferredSetlistId),
+        loadGroupContent(nextGroupId, preferredSetlistId, selectedSetlistId || undefined),
         loadGroupMembers(nextGroupId),
       ]);
     } else {
@@ -670,19 +689,36 @@ export default function CueStageHomePage() {
     await Promise.all([loadGroupContent(groupId), loadGroupMembers(groupId)]);
   }
 
-  async function loadSetlistDetail(id: string) {
+  async function loadSetlistDetail(id: string, preserveIndex = false) {
     setSelectedSetlistId(id);
-    setLiveKeyOverride(null);
-    setLastSyncedAt(0);
-    setEditingEvent(false);
-    setEditingItemId(null);
+    if (!preserveIndex) {
+      setLiveKeyOverride(null);
+      setLastSyncedAt(0);
+      setEditingEvent(false);
+      setEditingItemId(null);
+    }
     const res = await fetch(`/api/setlists/${id}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
-      setItems(data.items ?? []);
-      setSelectedIndex(0);
+      const nextItems: SetlistItemView[] = data.items ?? [];
+      setItems(nextItems);
+      setSelectedIndex((prev) =>
+        preserveIndex ? Math.max(0, Math.min(nextItems.length - 1, prev)) : 0
+      );
     }
   }
+
+  syncRef.current = async () => {
+    if (!selectedGroupId) return;
+    await Promise.all([
+      loadGroupContent(
+        selectedGroupId,
+        selectedSetlistId || undefined,
+        selectedSetlistId || undefined
+      ),
+      loadGroupMembers(selectedGroupId),
+    ]);
+  };
 
   useEffect(() => {
     (async () => {
@@ -969,7 +1005,7 @@ export default function CueStageHomePage() {
       setNewSetlistDate('');
       setEventSubView('overview');
       setStatusMessage('Evento creado');
-      await loadGroupContent(selectedGroupId, createdId);
+      await loadGroupContent(selectedGroupId, createdId, selectedSetlistId || undefined);
     }
   }
 
@@ -1007,7 +1043,7 @@ export default function CueStageHomePage() {
     });
     setEditingEvent(false);
     setStatusMessage('Evento actualizado');
-    await loadGroupContent(selectedGroupId, activeEvent.id);
+    await loadGroupContent(selectedGroupId, activeEvent.id, selectedSetlistId || undefined);
   }
 
   async function handleDuplicateEvent(ev: SetlistSummary) {
@@ -1054,7 +1090,7 @@ export default function CueStageHomePage() {
     }
 
     setStatusMessage(`Evento "${ev.name}" duplicado`);
-    await loadGroupContent(selectedGroupId, newId);
+    await loadGroupContent(selectedGroupId, newId, selectedSetlistId || undefined);
   }
 
   async function handleDeleteEvent(eventId: string) {
@@ -1075,7 +1111,7 @@ export default function CueStageHomePage() {
     });
     setEditingEvent(false);
     setStatusMessage('Evento eliminado');
-    await loadGroupContent(selectedGroupId);
+    await loadGroupContent(selectedGroupId, undefined, selectedSetlistId || undefined);
   }
 
   async function handleAddSongToSetlist(e: React.FormEvent) {
@@ -1100,7 +1136,7 @@ export default function CueStageHomePage() {
       setStatusMessage('Canción agregada al setlist del evento');
       await Promise.all([
         loadSetlistDetail(selectedSetlistId),
-        loadGroupContent(selectedGroupId, selectedSetlistId),
+        loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
       ]);
     }
   }
@@ -1115,7 +1151,7 @@ export default function CueStageHomePage() {
       setStatusMessage('Canción quitada del evento');
       await Promise.all([
         loadSetlistDetail(selectedSetlistId),
-        loadGroupContent(selectedGroupId, selectedSetlistId),
+        loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
       ]);
     }
   }
@@ -1286,7 +1322,7 @@ export default function CueStageHomePage() {
         resetSongForm();
         setShowNewSongForm(false);
         setStatusMessage('Canción actualizada en el repertorio');
-        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
       }
       return;
     }
@@ -1309,7 +1345,7 @@ export default function CueStageHomePage() {
       resetSongForm();
       setShowNewSongForm(false);
       setStatusMessage(`Canción "${created.song.title}" guardada`);
-      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
       setSongToAddId(created.song.id);
     }
   }
@@ -1322,7 +1358,7 @@ export default function CueStageHomePage() {
     if (res.ok) {
       if (editingSongId === songId) resetSongForm();
       setStatusMessage(`Canción "${title}" eliminada`);
-      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
     }
   }
 
@@ -3113,7 +3149,7 @@ export default function CueStageHomePage() {
                         setStatusMessage(
                           addedToSetlist ? 'Canción copiada al grupo y agregada al evento' : 'Canción copiada al repertorio del grupo'
                         );
-                        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+                        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
                       }}
                     />
                   )}
@@ -3161,7 +3197,7 @@ export default function CueStageHomePage() {
                     onApproved={async () => {
                       setStatusMessage('Canción aprobada y publicada en Biblioteca Global');
                       if (selectedGroupId) {
-                        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+                        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
                       }
                     }}
                   />
