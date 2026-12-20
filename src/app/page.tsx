@@ -1705,19 +1705,16 @@ export default function CueStageHomePage() {
 
   return (
     <div
+      className="cs-shell"
       style={{
-        minHeight: '100vh',
         backgroundColor: palette.pageBg,
         color: palette.textPrimary,
-        display: 'flex',
-        flexWrap: 'wrap',
       }}
     >
       {/* Rail lateral */}
       <aside
+        className="cs-sidebar"
         style={{
-          width: '232px',
-          flexShrink: 0,
           backgroundColor: palette.railBg,
           borderRight: `1px solid ${palette.borderColor}`,
           padding: '20px 14px',
@@ -1725,9 +1722,6 @@ export default function CueStageHomePage() {
           flexDirection: 'column',
           justifyContent: 'space-between',
           gap: '20px',
-          position: 'sticky',
-          top: 0,
-          height: '100vh',
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -1846,7 +1840,7 @@ export default function CueStageHomePage() {
       </aside>
 
       {/* Área principal */}
-      <main style={{ flex: 1, minWidth: 0, padding: '24px' }}>
+      <main className="cs-main">
         <div style={{ maxWidth: '1320px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Header superior limpio */}
           <header
@@ -2018,7 +2012,7 @@ export default function CueStageHomePage() {
 
           {/* SECCIÓN: EVENTOS */}
           {activeNav === 'eventos' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '290px minmax(0, 1fr)', gap: '20px', alignItems: 'start' }}>
+            <div className="cs-events-grid">
               <aside style={{ ...palette.cardStyle, padding: '18px' }}>
                 <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: 800 }}>Eventos</h2>
 
@@ -2318,7 +2312,7 @@ export default function CueStageHomePage() {
                     )}
 
                     {eventSubView === 'overview' ? (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(260px, 1fr)', gap: '18px', alignItems: 'start' }}>
+                      <div className="cs-event-overview-grid">
                         {/* Setlist del evento */}
                         <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2460,7 +2454,7 @@ export default function CueStageHomePage() {
                                   </option>
                                 ))}
                               </select>
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.5fr auto', gap: '8px' }}>
+                              <div className="cs-inline-form-4">
                                 <input placeholder="Tono" value={targetKeyInput} onChange={(e) => setTargetKeyInput(e.target.value)} style={palette.inputStyle} />
                                 <input type="number" placeholder="BPM" value={bpmOverrideInput} onChange={(e) => setBpmOverrideInput(e.target.value)} style={palette.inputStyle} />
                                 <input placeholder="Cue director" value={cuesInput} onChange={(e) => setCuesInput(e.target.value)} style={palette.inputStyle} />
@@ -2583,7 +2577,7 @@ export default function CueStageHomePage() {
                       </div>
                     ) : (
                       /* Vista Setlist / ChordPro */
-                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 310px', gap: '18px', alignItems: 'start' }}>
+                      <div className="cs-setlist-grid">
                         <section style={{ ...palette.cardStyle, padding: '22px' }}>
                           {activeItem ? (
                             <>
@@ -2667,10 +2661,8 @@ export default function CueStageHomePage() {
 
                               {editingItemId === activeItem.item_id && isDirector && (
                                 <div
+                                  className="cs-inline-form-4"
                                   style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: '110px 110px minmax(0, 1fr) auto',
-                                    gap: '8px',
                                     padding: '12px',
                                     borderRadius: '12px',
                                     backgroundColor: palette.subtleSurface,
@@ -3067,7 +3059,7 @@ export default function CueStageHomePage() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) 130px 165px', gap: '8px' }}>
+                    <div className="cs-songs-filter-grid">
                       <input
                         placeholder="Buscar por título, artista o letra..."
                         value={songSearch}

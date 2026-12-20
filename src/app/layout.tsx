@@ -14,6 +14,8 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
     { media: '(prefers-color-scheme: dark)', color: '#09090b' },
@@ -61,6 +63,7 @@ export default function RootLayout({
       <body
         style={{
           margin: 0,
+          overflowX: 'clip',
           backgroundColor: 'var(--bg-page, #f4f6fa)',
           color: 'var(--text-primary, #0f172a)',
         }}
