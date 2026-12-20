@@ -8,6 +8,7 @@ import { ChordProRenderer } from '@/components/ChordProRenderer';
 import { LibraryModal } from '@/components/LibraryModal';
 import { LibraryReviewQueue } from '@/components/LibraryReviewQueue';
 import { NewSongSplitButton } from '@/components/NewSongSplitButton';
+import { ScheduleCalendar } from '@/components/ScheduleCalendar';
 import { SettingsModal } from '@/components/SettingsModal';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
@@ -43,7 +44,7 @@ function stepMusicalKey(currentKey: string, delta: -1 | 1): string {
 
 type UserRole = 'director' | 'musico';
 type AuthMode = 'login' | 'register';
-type NavSection = 'inicio' | 'eventos' | 'canciones' | 'grupos';
+type NavSection = 'inicio' | 'calendario' | 'eventos' | 'canciones' | 'grupos';
 type EventStatus = 'programado' | 'en_vivo' | 'finalizado';
 
 interface EventMeta {
@@ -1915,6 +1916,7 @@ export default function CueStageHomePage() {
 
   const navItems: Array<{ id: NavSection; label: string; short: string }> = [
     { id: 'inicio', label: 'Inicio', short: 'IN' },
+    { id: 'calendario', label: 'Calendario', short: 'CL' },
     { id: 'eventos', label: 'Eventos', short: 'EV' },
     { id: 'canciones', label: 'Canciones', short: 'CN' },
     { id: 'grupos', label: 'Grupos', short: 'GR' },
@@ -2074,6 +2076,7 @@ export default function CueStageHomePage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>
                 {activeNav === 'inicio' && 'Inicio'}
+                {activeNav === 'calendario' && 'Inicio > Horario'}
                 {activeNav === 'eventos' && <>Eventos{activeEvent ? ` > ${activeEvent.name}` : ''}</>}
                 {activeNav === 'canciones' && 'Canciones y Biblioteca'}
                 {activeNav === 'grupos' && 'Grupos y roles'}
@@ -2225,6 +2228,39 @@ export default function CueStageHomePage() {
                 </div>
               </section>
             </div>
+          )}
+
+          {/* SECCIÓN: CALENDARIO */}
+          {activeNav === 'calendario' && (
+            <ScheduleCalendar
+              theme={resolvedTheme}
+              isDirector={isDirector}
+              events={setlists.map((sl) => {
+                const meta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[sl.id] ?? {}) };
+                return {
+                  id: sl.id,
+                  name: sl.name,
+                  event_date: sl.event_date,
+                  song_count: sl.song_count,
+                  time: meta.time,
+                  location: meta.location,
+                  status: meta.status,
+                };
+              })}
+              onSelectEvent={async (eventId) => {
+                setEventSubView('overview');
+                setActiveNav('eventos');
+                await loadSetlistDetail(eventId);
+              }}
+              onStartEvent={async (eventId) => {
+                await loadSetlistDetail(eventId);
+                openStageMode();
+              }}
+              onCreateEventForDate={(dateIso) => {
+                setNewSetlistDate(dateIso);
+                setActiveNav('eventos');
+              }}
+            />
           )}
 
           {/* SECCIÓN: EVENTOS */}
