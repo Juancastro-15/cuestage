@@ -4,16 +4,6 @@ import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
 import { isLibraryReviewer } from '@/lib/library-reviewer';
 
-function normalizeSlug(title: string, artist?: string | null): string {
-  const base = `${title}-${artist ?? ''}`
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `${base || 'song'}-${crypto.randomUUID().slice(0, 6)}`;
-}
-
 function getPgErrorInfo(error: unknown) {
   const err = (error ?? {}) as {
     code?: string;
@@ -62,7 +52,7 @@ export async function POST(
     const normalizedArtist = String(submission.artist ?? '').trim().toLowerCase();
 
     const [existingGlobal] = await sql`
-      SELECT id, slug, title FROM global_songs
+      SELECT id, title FROM global_songs
       WHERE LOWER(TRIM(title)) = ${normalizedTitle}
         AND LOWER(TRIM(COALESCE(artist, ''))) = ${normalizedArtist}
       LIMIT 1
@@ -72,13 +62,11 @@ export async function POST(
 
     if (!globalSong) {
       const globalSongId = `gs-${crypto.randomUUID()}`;
-      const slug = normalizeSlug(submission.title, submission.artist);
       const tags = Array.isArray(submission.tags) ? submission.tags : [];
 
       const [inserted] = await sql`
         INSERT INTO global_songs (
           id,
-          slug,
           title,
           artist,
           original_key,
@@ -90,7 +78,6 @@ export async function POST(
         )
         VALUES (
           ${globalSongId},
-          ${slug},
           ${submission.title},
           ${submission.artist ?? null},
           ${submission.original_key},
@@ -100,7 +87,7 @@ export async function POST(
           ${submission.content_chordpro},
           ${submission.general_notes ?? null}
         )
-        RETURNING id, slug, title
+        RETURNING id, title
       `;
       globalSong = inserted;
     }
