@@ -16,6 +16,31 @@ import { transposeChordPro } from '@/lib/transpose';
 
 const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
+const ENHARMONIC_TO_KEY: Record<string, string> = {
+  'C#': 'C#',
+  Db: 'C#',
+  'D#': 'Eb',
+  Eb: 'Eb',
+  'F#': 'F#',
+  Gb: 'F#',
+  'G#': 'Ab',
+  Ab: 'Ab',
+  'A#': 'Bb',
+  Bb: 'Bb',
+};
+
+function normalizeKeyForStep(key: string): string {
+  const root = key.replace(/m(aj)?7?.*$/i, '').trim();
+  return ENHARMONIC_TO_KEY[root] ?? (MUSICAL_KEYS.includes(root) ? root : 'C');
+}
+
+function stepMusicalKey(currentKey: string, delta: -1 | 1): string {
+  const normalized = normalizeKeyForStep(currentKey);
+  const idx = MUSICAL_KEYS.indexOf(normalized);
+  const safeIdx = idx === -1 ? 0 : idx;
+  return MUSICAL_KEYS[(safeIdx + delta + MUSICAL_KEYS.length) % MUSICAL_KEYS.length];
+}
+
 type UserRole = 'director' | 'musico';
 type AuthMode = 'login' | 'register';
 type NavSection = 'inicio' | 'eventos' | 'canciones' | 'grupos';
@@ -267,6 +292,8 @@ export default function CueStageHomePage() {
   const [stageForceDark, setStageForceDark] = useState<boolean>(false);
   const [fontSize, setFontSize] = useState<number>(settings.stageFontSize);
   const [liveKeyOverride, setLiveKeyOverride] = useState<string | null>(null);
+  const [followDirector, setFollowDirector] = useState<boolean>(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   // Formulario nuevo evento
@@ -454,6 +481,62 @@ export default function CueStageHomePage() {
   const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
   const isDirector = effectiveRole === 'director';
 
+  async function publishLiveStageState(nextIndex: number, nextKeyOverride: string | null) {
+    if (!isDirector || !selectedSetlistId) return;
+    try {
+      await fetch(`/api/setlists/${encodeURIComponent(selectedSetlistId)}/live-state`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activeIndex: nextIndex,
+          liveKeyOverride: nextKeyOverride,
+          updatedBy: user?.id,
+        }),
+      });
+    } catch {
+      // Evitar romper Stage Mode si la red falla
+    }
+  }
+
+  // Sincronización en tiempo real (polling cada 2s) para músicos que siguen al director
+  useEffect(() => {
+    if (!stageMode || !selectedSetlistId || !followDirector || isDirector) return;
+
+    let cancelled = false;
+
+    const pullLiveState = async () => {
+      try {
+        const res = await fetch(
+          `/api/setlists/${encodeURIComponent(selectedSetlistId)}/live-state`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const state = data?.state as
+          | { activeIndex?: number; liveKeyOverride?: string | null; updatedAt?: number }
+          | undefined;
+        if (!state || !state.updatedAt || state.updatedAt <= lastSyncedAt) return;
+
+        setLastSyncedAt(state.updatedAt);
+        if (typeof state.activeIndex === 'number' && items.length > 0) {
+          const clamped = Math.max(0, Math.min(items.length - 1, state.activeIndex));
+          setSelectedIndex(clamped);
+        }
+        setLiveKeyOverride(state.liveKeyOverride ?? null);
+      } catch {
+        // Ignorar errores transitorios de polling
+      }
+    };
+
+    void pullLiveState();
+    const timer = window.setInterval(pullLiveState, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [stageMode, selectedSetlistId, followDirector, isDirector, lastSyncedAt, items.length]);
+
   const usedSongIdsInActiveEvent = useMemo(
     () => new Set(items.map((it) => it.song_id)),
     [items]
@@ -578,6 +661,7 @@ export default function CueStageHomePage() {
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
+    setLastSyncedAt(0);
     setGroupFeedback('');
     setEventSubView('overview');
     setEditingEvent(false);
@@ -588,6 +672,7 @@ export default function CueStageHomePage() {
   async function loadSetlistDetail(id: string) {
     setSelectedSetlistId(id);
     setLiveKeyOverride(null);
+    setLastSyncedAt(0);
     setEditingEvent(false);
     setEditingItemId(null);
     const res = await fetch(`/api/setlists/${id}`, { cache: 'no-store' });
@@ -1479,20 +1564,148 @@ export default function CueStageHomePage() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            {/* Tono en vivo (editable por Director y sincronizado con el equipo) */}
             <div
-              className="mono"
               style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
                 backgroundColor: isStageDark ? '#18181b' : '#fef3c7',
                 border: isStageDark ? '2px solid #facc15' : '2px solid #d97706',
                 color: isStageDark ? '#fde047' : '#92400e',
-                padding: '8px 16px',
+                padding: '6px 10px',
                 borderRadius: '10px',
-                fontSize: '22px',
-                fontWeight: 800,
               }}
             >
-              TONO: {displayedKey}
+              {isDirector ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!activeItem}
+                    onClick={() => {
+                      if (!activeItem) return;
+                      const next = stepMusicalKey(displayedKey, -1);
+                      const nextOverride = next === activeItem.effective_key ? null : next;
+                      setLiveKeyOverride(nextOverride);
+                      void publishLiveStageState(selectedIndex, nextOverride);
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '7px',
+                      border: 'none',
+                      fontWeight: 800,
+                      fontSize: '16px',
+                      cursor: activeItem ? 'pointer' : 'not-allowed',
+                      backgroundColor: isStageDark ? '#27272a' : '#fde68a',
+                      color: isStageDark ? '#fde047' : '#78350f',
+                    }}
+                  >
+                    -1
+                  </button>
+
+                  <select
+                    aria-label="Tono en vivo"
+                    disabled={!activeItem}
+                    value={normalizeKeyForStep(displayedKey)}
+                    onChange={(e) => {
+                      if (!activeItem) return;
+                      const next = e.target.value;
+                      const nextOverride = next === activeItem.effective_key ? null : next;
+                      setLiveKeyOverride(nextOverride);
+                      void publishLiveStageState(selectedIndex, nextOverride);
+                    }}
+                    className="mono"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: 'inherit',
+                      fontSize: '18px',
+                      fontWeight: 800,
+                      cursor: activeItem ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    {MUSICAL_KEYS.map((k) => (
+                      <option key={k} value={k} style={{ color: '#0f172a', backgroundColor: '#ffffff' }}>
+                        TONO: {k}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={!activeItem}
+                    onClick={() => {
+                      if (!activeItem) return;
+                      const next = stepMusicalKey(displayedKey, 1);
+                      const nextOverride = next === activeItem.effective_key ? null : next;
+                      setLiveKeyOverride(nextOverride);
+                      void publishLiveStageState(selectedIndex, nextOverride);
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '7px',
+                      border: 'none',
+                      fontWeight: 800,
+                      fontSize: '16px',
+                      cursor: activeItem ? 'pointer' : 'not-allowed',
+                      backgroundColor: isStageDark ? '#27272a' : '#fde68a',
+                      color: isStageDark ? '#fde047' : '#78350f',
+                    }}
+                  >
+                    +1
+                  </button>
+
+                  {liveKeyOverride && activeItem && liveKeyOverride !== activeItem.effective_key && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveKeyOverride(null);
+                        void publishLiveStageState(selectedIndex, null);
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '7px',
+                        border: '1px solid currentColor',
+                        background: 'transparent',
+                        color: 'inherit',
+                        fontSize: '12px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Orig ({activeItem.effective_key})
+                    </button>
+                  )}
+                </>
+              ) : (
+                <span className="mono" style={{ fontSize: '20px', fontWeight: 800, padding: '2px 6px' }}>
+                  TONO: {displayedKey}
+                </span>
+              )}
             </div>
+
+            {!isDirector && (
+              <button
+                type="button"
+                onClick={() => setFollowDirector((v) => !v)}
+                style={{
+                  backgroundColor: followDirector ? '#16a34a' : isStageDark ? '#18181b' : '#f1f5f9',
+                  color: followDirector ? '#ffffff' : isStageDark ? '#e2e8f0' : '#0f172a',
+                  border: followDirector
+                    ? '1px solid #16a34a'
+                    : isStageDark
+                      ? '1px solid #3f3f46'
+                      : '1px solid #cbd5e1',
+                  borderRadius: '10px',
+                  padding: '10px 14px',
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {followDirector ? 'Siguiendo al director' : 'Modo libre'}
+              </button>
+            )}
 
             {settings.showBpmBadgeInStage && activeItem?.effective_bpm && (
               <div
@@ -1646,8 +1859,10 @@ export default function CueStageHomePage() {
             type="button"
             disabled={selectedIndex <= 0}
             onClick={() => {
+              const nextIdx = Math.max(0, selectedIndex - 1);
               setLiveKeyOverride(null);
-              setSelectedIndex((i) => Math.max(0, i - 1));
+              setSelectedIndex(nextIdx);
+              if (isDirector) void publishLiveStageState(nextIdx, null);
             }}
             style={{
               padding: '14px 24px',
@@ -1672,8 +1887,10 @@ export default function CueStageHomePage() {
             type="button"
             disabled={selectedIndex >= items.length - 1}
             onClick={() => {
+              const nextIdx = Math.min(items.length - 1, selectedIndex + 1);
               setLiveKeyOverride(null);
-              setSelectedIndex((i) => Math.min(items.length - 1, i + 1));
+              setSelectedIndex(nextIdx);
+              if (isDirector) void publishLiveStageState(nextIdx, null);
             }}
             style={{
               backgroundColor: '#16a34a',
