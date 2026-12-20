@@ -6,6 +6,7 @@ import { AdminUsersModal } from '@/components/AdminUsersModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
 import { LibraryModal } from '@/components/LibraryModal';
+import { LibraryReviewQueue } from '@/components/LibraryReviewQueue';
 import { NewSongSplitButton } from '@/components/NewSongSplitButton';
 import { SettingsModal } from '@/components/SettingsModal';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
@@ -205,6 +206,7 @@ export default function CueStageHomePage() {
   const palette = useMemo(() => getThemePalette(resolvedTheme), [resolvedTheme]);
 
   const [activeNav, setActiveNav] = useState<NavSection>('eventos');
+  const [songsSubTab, setSongsSubTab] = useState<'repertorio' | 'pending'>('repertorio');
   const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
@@ -695,6 +697,7 @@ export default function CueStageHomePage() {
     await fetch('/api/auth/logout', { method: 'POST' });
     setUser(null);
     setIsReviewer(false);
+    setSongsSubTab('repertorio');
     setStageMode(false);
     setStageForceDark(false);
     setSettingsOpen(false);
@@ -1086,6 +1089,7 @@ export default function CueStageHomePage() {
     setNewBpm(song.bpm ? String(song.bpm) : '');
     setNewChordPro(song.content_chordpro);
     setShowNewSongForm(true);
+    setSongsSubTab('repertorio');
     setActiveNav('canciones');
   }
 
@@ -1124,6 +1128,7 @@ export default function CueStageHomePage() {
       }
       setNewChordPro(cleanedChordPro || raw.trim());
       setShowNewSongForm(true);
+      setSongsSubTab('repertorio');
       setActiveNav('canciones');
       setStatusMessage(`Importado "${file.name}". Revisa y guarda en el repertorio.`);
     } catch {
@@ -1167,6 +1172,7 @@ export default function CueStageHomePage() {
       }
       setNewChordPro(song.chordpro);
       setShowNewSongForm(true);
+      setSongsSubTab('repertorio');
       setActiveNav('canciones');
       setStatusMessage(`Importado "${file.name}". Revisa acordes y guarda.`);
     } catch {
@@ -1913,6 +1919,7 @@ export default function CueStageHomePage() {
                   type="button"
                   onClick={() => {
                     resetSongForm();
+                    setSongsSubTab('repertorio');
                     setActiveNav('canciones');
                     setShowNewSongForm((v) => !v);
                   }}
@@ -2808,9 +2815,48 @@ export default function CueStageHomePage() {
               onClick={() => openSongMenuId && setOpenSongMenuId(null)}
               style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
             >
-              {/* Barra superior: Biblioteca + Split button */}
+              {/* Barra superior: Sub-pestañas + Biblioteca + Split button */}
               <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSongsSubTab('repertorio')}
+                    style={{
+                      backgroundColor: songsSubTab === 'repertorio' ? palette.pillBg : palette.secondaryBtnBg,
+                      color: songsSubTab === 'repertorio' ? palette.pillText : palette.textPrimary,
+                      border: `1px solid ${songsSubTab === 'repertorio' ? palette.pillBorder : palette.secondaryBtnBorder}`,
+                      padding: '9px 14px',
+                      borderRadius: '9px',
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Repertorio
+                  </button>
+
+                  {isReviewer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewSongForm(false);
+                        setSongsSubTab('pending');
+                      }}
+                      style={{
+                        backgroundColor: songsSubTab === 'pending' ? palette.pillBg : palette.secondaryBtnBg,
+                        color: songsSubTab === 'pending' ? palette.pillText : palette.textPrimary,
+                        border: `1px solid ${songsSubTab === 'pending' ? palette.pillBorder : palette.secondaryBtnBorder}`,
+                        padding: '9px 14px',
+                        borderRadius: '9px',
+                        fontWeight: 700,
+                        fontSize: '13px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Pendientes de revisión
+                    </button>
+                  )}
+
                   {selectedGroupId && (
                     <LibraryModal
                       groupId={selectedGroupId}
@@ -2826,7 +2872,7 @@ export default function CueStageHomePage() {
                       }}
                     />
                   )}
-                  {showNewSongForm && (
+                  {songsSubTab === 'repertorio' && showNewSongForm && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2849,7 +2895,7 @@ export default function CueStageHomePage() {
                   )}
                 </div>
 
-                {isDirector && (
+                {songsSubTab === 'repertorio' && isDirector && (
                   <NewSongSplitButton
                     disabled={!selectedGroupId}
                     isDark={palette.isDark}
@@ -2864,392 +2910,407 @@ export default function CueStageHomePage() {
                 )}
               </div>
 
-              {/* Editor enfocado */}
-              {isDirector && showNewSongForm && (
-                <form
-                  onSubmit={handleSubmitSongForm}
-                  style={{
-                    ...palette.cardStyle,
-                    padding: '18px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '12px',
-                  }}
-                >
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
-                    <input placeholder="Título de la canción *" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required style={palette.inputStyle} />
-                    <input placeholder="Artista / Banda" value={newArtist} onChange={(e) => setNewArtist(e.target.value)} style={palette.inputStyle} />
-                    <select value={newOriginalKey} onChange={(e) => setNewOriginalKey(e.target.value)} style={palette.inputStyle}>
-                      {MUSICAL_KEYS.map((k) => (
-                        <option key={k} value={k}>Tono original: {k}</option>
-                      ))}
-                    </select>
-                    <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
-                  </div>
-
-                  <ChordEditorToolbar textareaRef={chordTextareaRef} value={newChordPro} onChange={setNewChordPro} originalKey={newOriginalKey} />
-
-                  <textarea
-                    ref={chordTextareaRef}
-                    value={newChordPro}
-                    onChange={(e) => setNewChordPro(e.target.value)}
-                    rows={5}
-                    required
-                    className="mono"
-                    style={{ ...palette.inputStyle, fontSize: '13px', lineHeight: 1.5 }}
+              {isReviewer && songsSubTab === 'pending' ? (
+                <section style={{ ...palette.cardStyle, padding: '20px' }}>
+                  <LibraryReviewQueue
+                    onApproved={async () => {
+                      setStatusMessage('Canción aprobada y publicada en Biblioteca Global');
+                      if (selectedGroupId) {
+                        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined);
+                      }
+                    }}
                   />
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                    <button
-                      type="submit"
+                </section>
+              ) : (
+                <>
+                  {/* Editor enfocado */}
+                  {isDirector && showNewSongForm && (
+                    <form
+                      onSubmit={handleSubmitSongForm}
                       style={{
-                        backgroundColor: '#4f46e5',
-                        color: '#ffffff',
-                        border: 'none',
-                        padding: '10px 16px',
-                        borderRadius: '9px',
-                        fontWeight: 700,
-                        fontSize: '13px',
-                        cursor: 'pointer',
+                        ...palette.cardStyle,
+                        padding: '18px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '12px',
                       }}
                     >
-                      {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowSongPreview((v) => !v)}
-                      style={{
-                        backgroundColor: palette.subtleSurface,
-                        color: palette.textMuted,
-                        border: `1px solid ${palette.secondaryBtnBorder}`,
-                        padding: '9px 14px',
-                        borderRadius: '9px',
-                        fontWeight: 700,
-                        fontSize: '13px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
-                    </button>
-                  </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
+                        <input placeholder="Título de la canción *" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required style={palette.inputStyle} />
+                        <input placeholder="Artista / Banda" value={newArtist} onChange={(e) => setNewArtist(e.target.value)} style={palette.inputStyle} />
+                        <select value={newOriginalKey} onChange={(e) => setNewOriginalKey(e.target.value)} style={palette.inputStyle}>
+                          {MUSICAL_KEYS.map((k) => (
+                            <option key={k} value={k}>Tono original: {k}</option>
+                          ))}
+                        </select>
+                        <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
+                      </div>
 
-                  {showSongPreview && (
-                    <div
-                      style={{
-                        padding: '14px 16px',
-                        borderRadius: '12px',
-                        backgroundColor: palette.subtleSurface,
-                        border: `1px solid ${palette.borderColor}`,
-                      }}
-                    >
-                      <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} chordColor={activeChordColor} />
-                    </div>
-                  )}
-                </form>
-              )}
+                      <ChordEditorToolbar textareaRef={chordTextareaRef} value={newChordPro} onChange={setNewChordPro} originalKey={newOriginalKey} />
 
-              {/* Repertorio minimalista */}
-              <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                  <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
-                    Repertorio ({filteredSongs.length}
-                    {filteredSongs.length !== songs.length ? ` / ${songs.length}` : ''})
-                  </h2>
+                      <textarea
+                        ref={chordTextareaRef}
+                        value={newChordPro}
+                        onChange={(e) => setNewChordPro(e.target.value)}
+                        rows={5}
+                        required
+                        className="mono"
+                        style={{ ...palette.inputStyle, fontSize: '13px', lineHeight: 1.5 }}
+                      />
 
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      onClick={() => setOnlyFavorites((v) => !v)}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: `1px solid ${onlyFavorites ? '#4f46e5' : palette.secondaryBtnBorder}`,
-                        backgroundColor: onlyFavorites ? palette.pillBg : palette.secondaryBtnBg,
-                        color: onlyFavorites ? palette.pillText : palette.textPrimary,
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {onlyFavorites ? '♥ Guardadas' : '♡ Guardadas'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSongViewMode('table')}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: `1px solid ${songViewMode === 'table' ? '#2563eb' : palette.secondaryBtnBorder}`,
-                        backgroundColor: songViewMode === 'table' ? palette.activeSetlistBg : palette.secondaryBtnBg,
-                        color: palette.textPrimary,
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Tabla
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSongViewMode('cards')}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: `1px solid ${songViewMode === 'cards' ? '#2563eb' : palette.secondaryBtnBorder}`,
-                        backgroundColor: songViewMode === 'cards' ? palette.activeSetlistBg : palette.secondaryBtnBg,
-                        color: palette.textPrimary,
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      Tarjetas
-                    </button>
-                  </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) 130px 165px', gap: '8px' }}>
-                  <input
-                    placeholder="Buscar por título, artista o letra..."
-                    value={songSearch}
-                    onChange={(e) => setSongSearch(e.target.value)}
-                    style={palette.inputStyle}
-                  />
-                  <select value={songKeyFilter} onChange={(e) => setSongKeyFilter(e.target.value)} style={palette.inputStyle}>
-                    <option value="ALL">Tono: Todos</option>
-                    {MUSICAL_KEYS.map((k) => (
-                      <option key={k} value={k}>{k}</option>
-                    ))}
-                  </select>
-                  <select
-                    value={songSort}
-                    onChange={(e) => setSongSort(e.target.value as 'title_asc' | 'bpm_asc' | 'bpm_desc')}
-                    style={palette.inputStyle}
-                  >
-                    <option value="title_asc">Orden: A–Z</option>
-                    <option value="bpm_asc">Tempo: menor a mayor</option>
-                    <option value="bpm_desc">Tempo: mayor a menor</option>
-                  </select>
-                </div>
-
-                {filteredSongs.length === 0 ? (
-                  <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
-                    No hay canciones que coincidan con el filtro.
-                  </p>
-                ) : songViewMode === 'table' ? (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-                      <thead>
-                        <tr style={{ borderBottom: `1px solid ${palette.borderColor}`, color: palette.textSecondary, textAlign: 'left' }}>
-                          <th style={{ padding: '10px 8px' }}>Título</th>
-                          <th style={{ padding: '10px 8px' }}>Artista</th>
-                          <th style={{ padding: '10px 8px' }}>Tono</th>
-                          <th style={{ padding: '10px 8px' }}>BPM</th>
-                          <th style={{ padding: '10px 8px' }}>Evento</th>
-                          <th style={{ padding: '10px 8px', textAlign: 'right' }}></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredSongs.map((s) => {
-                          const isFav = favoriteSongIds.includes(s.id);
-                          const inEvent = usedSongIdsInActiveEvent.has(s.id);
-                          const menuOpen = openSongMenuId === s.id;
-                          return (
-                            <tr key={s.id} style={{ borderBottom: `1px solid ${palette.borderColor}` }}>
-                              <td style={{ padding: '11px 8px', fontWeight: 700 }}>{s.title}</td>
-                              <td style={{ padding: '11px 8px', color: palette.textSecondary }}>{s.artist ?? '—'}</td>
-                              <td style={{ padding: '11px 8px' }}>
-                                <span className="mono" style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
-                                  {s.original_key}
-                                </span>
-                              </td>
-                              <td className="mono" style={{ padding: '11px 8px' }}>{s.bpm ?? '—'}</td>
-                              <td style={{ padding: '11px 8px', color: palette.textSecondary }}>
-                                {inEvent ? 'En setlist' : 'Disponible'}
-                              </td>
-                              <td style={{ padding: '11px 8px', textAlign: 'right', position: 'relative' }}>
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                  <button
-                                    type="button"
-                                    onClick={() => void toggleFavoriteSong(s.id)}
-                                    aria-label={isFav ? 'Quitar de guardadas' : 'Guardar canción'}
-                                    style={{
-                                      border: 'none',
-                                      background: 'transparent',
-                                      color: isFav ? '#e11d48' : palette.textSecondary,
-                                      cursor: 'pointer',
-                                      fontSize: '16px',
-                                      padding: '4px 6px',
-                                    }}
-                                  >
-                                    {isFav ? '♥' : '♡'}
-                                  </button>
-
-                                  {isDirector && (
-                                    <button
-                                      type="button"
-                                      aria-label="Más acciones"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setOpenSongMenuId(menuOpen ? null : s.id);
-                                      }}
-                                      style={{
-                                        border: 'none',
-                                        background: 'transparent',
-                                        color: palette.textSecondary,
-                                        cursor: 'pointer',
-                                        fontSize: '16px',
-                                        fontWeight: 800,
-                                        padding: '4px 8px',
-                                        borderRadius: '6px',
-                                      }}
-                                    >
-                                      ···
-                                    </button>
-                                  )}
-                                </div>
-
-                                {menuOpen && isDirector && (
-                                  <div
-                                    role="menu"
-                                    onClick={(e) => e.stopPropagation()}
-                                    style={{
-                                      position: 'absolute',
-                                      right: '8px',
-                                      top: '42px',
-                                      minWidth: '150px',
-                                      backgroundColor: palette.cardStyle.backgroundColor as string,
-                                      border: `1px solid ${palette.borderColor}`,
-                                      borderRadius: '10px',
-                                      boxShadow: '0 10px 26px rgba(15, 23, 42, 0.16)',
-                                      padding: '4px 0',
-                                      zIndex: 50,
-                                      textAlign: 'left',
-                                    }}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenSongMenuId(null);
-                                        startEditingSong(s);
-                                      }}
-                                      style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                    >
-                                      Editar
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenSongMenuId(null);
-                                        void handleDeleteSong(s.id, s.title);
-                                      }}
-                                      style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                    >
-                                      Eliminar
-                                    </button>
-                                  </div>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '10px' }}>
-                    {filteredSongs.map((s) => {
-                      const isFav = favoriteSongIds.includes(s.id);
-                      const menuOpen = openSongMenuId === s.id;
-                      return (
-                        <div
-                          key={s.id}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <button
+                          type="submit"
                           style={{
-                            position: 'relative',
-                            padding: '13px 14px',
-                            borderRadius: '12px',
-                            border: `1px solid ${palette.borderColor}`,
-                            backgroundColor: palette.subtleSurface,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'flex-start',
-                            gap: '8px',
+                            backgroundColor: '#4f46e5',
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '10px 16px',
+                            borderRadius: '9px',
+                            fontWeight: 700,
+                            fontSize: '13px',
+                            cursor: 'pointer',
                           }}
                         >
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
-                            <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
-                              {s.artist ?? 'Sin artista'} · {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
-                            </div>
-                          </div>
+                          {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowSongPreview((v) => !v)}
+                          style={{
+                            backgroundColor: palette.subtleSurface,
+                            color: palette.textMuted,
+                            border: `1px solid ${palette.secondaryBtnBorder}`,
+                            padding: '9px 14px',
+                            borderRadius: '9px',
+                            fontWeight: 700,
+                            fontSize: '13px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
+                        </button>
+                      </div>
 
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                            <button
-                              type="button"
-                              onClick={() => void toggleFavoriteSong(s.id)}
-                              style={{ border: 'none', background: 'transparent', color: isFav ? '#e11d48' : palette.textSecondary, cursor: 'pointer', fontSize: '15px', padding: '2px 4px' }}
-                            >
-                              {isFav ? '♥' : '♡'}
-                            </button>
-                            {isDirector && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setOpenSongMenuId(menuOpen ? null : s.id);
-                                }}
-                                style={{ border: 'none', background: 'transparent', color: palette.textSecondary, cursor: 'pointer', fontSize: '15px', fontWeight: 800, padding: '2px 6px' }}
-                              >
-                                ···
-                              </button>
-                            )}
-                          </div>
+                      {showSongPreview && (
+                        <div
+                          style={{
+                            padding: '14px 16px',
+                            borderRadius: '12px',
+                            backgroundColor: palette.subtleSurface,
+                            border: `1px solid ${palette.borderColor}`,
+                          }}
+                        >
+                          <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} chordColor={activeChordColor} />
+                        </div>
+                      )}
+                    </form>
+                  )}
 
-                          {menuOpen && isDirector && (
+                  {/* Repertorio minimalista */}
+                  <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                      <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                        Repertorio ({filteredSongs.length}
+                        {filteredSongs.length !== songs.length ? ` / ${songs.length}` : ''})
+                      </h2>
+
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setOnlyFavorites((v) => !v)}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            border: `1px solid ${onlyFavorites ? '#4f46e5' : palette.secondaryBtnBorder}`,
+                            backgroundColor: onlyFavorites ? palette.pillBg : palette.secondaryBtnBg,
+                            color: onlyFavorites ? palette.pillText : palette.textPrimary,
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {onlyFavorites ? '♥ Guardadas' : '♡ Guardadas'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSongViewMode('table')}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            border: `1px solid ${songViewMode === 'table' ? '#2563eb' : palette.secondaryBtnBorder}`,
+                            backgroundColor: songViewMode === 'table' ? palette.activeSetlistBg : palette.secondaryBtnBg,
+                            color: palette.textPrimary,
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Tabla
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSongViewMode('cards')}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            border: `1px solid ${songViewMode === 'cards' ? '#2563eb' : palette.secondaryBtnBorder}`,
+                            backgroundColor: songViewMode === 'cards' ? palette.activeSetlistBg : palette.secondaryBtnBg,
+                            color: palette.textPrimary,
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Tarjetas
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) 130px 165px', gap: '8px' }}>
+                      <input
+                        placeholder="Buscar por título, artista o letra..."
+                        value={songSearch}
+                        onChange={(e) => setSongSearch(e.target.value)}
+                        style={palette.inputStyle}
+                      />
+                      <select value={songKeyFilter} onChange={(e) => setSongKeyFilter(e.target.value)} style={palette.inputStyle}>
+                        <option value="ALL">Tono: Todos</option>
+                        {MUSICAL_KEYS.map((k) => (
+                          <option key={k} value={k}>{k}</option>
+                        ))}
+                      </select>
+                      <select
+                        value={songSort}
+                        onChange={(e) => setSongSort(e.target.value as 'title_asc' | 'bpm_asc' | 'bpm_desc')}
+                        style={palette.inputStyle}
+                      >
+                        <option value="title_asc">Orden: A–Z</option>
+                        <option value="bpm_asc">Tempo: menor a mayor</option>
+                        <option value="bpm_desc">Tempo: mayor a menor</option>
+                      </select>
+                    </div>
+
+                    {filteredSongs.length === 0 ? (
+                      <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                        No hay canciones que coincidan con el filtro.
+                      </p>
+                    ) : songViewMode === 'table' ? (
+                      <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                          <thead>
+                            <tr style={{ borderBottom: `1px solid ${palette.borderColor}`, color: palette.textSecondary, textAlign: 'left' }}>
+                              <th style={{ padding: '10px 8px' }}>Título</th>
+                              <th style={{ padding: '10px 8px' }}>Artista</th>
+                              <th style={{ padding: '10px 8px' }}>Tono</th>
+                              <th style={{ padding: '10px 8px' }}>BPM</th>
+                              <th style={{ padding: '10px 8px' }}>Evento</th>
+                              <th style={{ padding: '10px 8px', textAlign: 'right' }}></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredSongs.map((s) => {
+                              const isFav = favoriteSongIds.includes(s.id);
+                              const inEvent = usedSongIdsInActiveEvent.has(s.id);
+                              const menuOpen = openSongMenuId === s.id;
+                              return (
+                                <tr key={s.id} style={{ borderBottom: `1px solid ${palette.borderColor}` }}>
+                                  <td style={{ padding: '11px 8px', fontWeight: 700 }}>{s.title}</td>
+                                  <td style={{ padding: '11px 8px', color: palette.textSecondary }}>{s.artist ?? '—'}</td>
+                                  <td style={{ padding: '11px 8px' }}>
+                                    <span className="mono" style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
+                                      {s.original_key}
+                                    </span>
+                                  </td>
+                                  <td className="mono" style={{ padding: '11px 8px' }}>{s.bpm ?? '—'}</td>
+                                  <td style={{ padding: '11px 8px', color: palette.textSecondary }}>
+                                    {inEvent ? 'En setlist' : 'Disponible'}
+                                  </td>
+                                  <td style={{ padding: '11px 8px', textAlign: 'right', position: 'relative' }}>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => void toggleFavoriteSong(s.id)}
+                                        aria-label={isFav ? 'Quitar de guardadas' : 'Guardar canción'}
+                                        style={{
+                                          border: 'none',
+                                          background: 'transparent',
+                                          color: isFav ? '#e11d48' : palette.textSecondary,
+                                          cursor: 'pointer',
+                                          fontSize: '16px',
+                                          padding: '4px 6px',
+                                        }}
+                                      >
+                                        {isFav ? '♥' : '♡'}
+                                      </button>
+
+                                      {isDirector && (
+                                        <button
+                                          type="button"
+                                          aria-label="Más acciones"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setOpenSongMenuId(menuOpen ? null : s.id);
+                                          }}
+                                          style={{
+                                            border: 'none',
+                                            background: 'transparent',
+                                            color: palette.textSecondary,
+                                            cursor: 'pointer',
+                                            fontSize: '16px',
+                                            fontWeight: 800,
+                                            padding: '4px 8px',
+                                            borderRadius: '6px',
+                                          }}
+                                        >
+                                          ···
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {menuOpen && isDirector && (
+                                      <div
+                                        role="menu"
+                                        onClick={(e) => e.stopPropagation()}
+                                        style={{
+                                          position: 'absolute',
+                                          right: '8px',
+                                          top: '42px',
+                                          minWidth: '150px',
+                                          backgroundColor: palette.cardStyle.backgroundColor as string,
+                                          border: `1px solid ${palette.borderColor}`,
+                                          borderRadius: '10px',
+                                          boxShadow: '0 10px 26px rgba(15, 23, 42, 0.16)',
+                                          padding: '4px 0',
+                                          zIndex: 50,
+                                          textAlign: 'left',
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenSongMenuId(null);
+                                            startEditingSong(s);
+                                          }}
+                                          style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                        >
+                                          Editar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenSongMenuId(null);
+                                            void handleDeleteSong(s.id, s.title);
+                                          }}
+                                          style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                        >
+                                          Eliminar
+                                        </button>
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '10px' }}>
+                        {filteredSongs.map((s) => {
+                          const isFav = favoriteSongIds.includes(s.id);
+                          const menuOpen = openSongMenuId === s.id;
+                          return (
                             <div
-                              role="menu"
-                              onClick={(e) => e.stopPropagation()}
+                              key={s.id}
                               style={{
-                                position: 'absolute',
-                                right: '10px',
-                                top: '40px',
-                                minWidth: '140px',
-                                backgroundColor: palette.cardStyle.backgroundColor as string,
+                                position: 'relative',
+                                padding: '13px 14px',
+                                borderRadius: '12px',
                                 border: `1px solid ${palette.borderColor}`,
-                                borderRadius: '10px',
-                                boxShadow: '0 10px 26px rgba(15, 23, 42, 0.16)',
-                                padding: '4px 0',
-                                zIndex: 50,
+                                backgroundColor: palette.subtleSurface,
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'flex-start',
+                                gap: '8px',
                               }}
                             >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenSongMenuId(null);
-                                  startEditingSong(s);
-                                }}
-                                style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                              >
-                                Editar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenSongMenuId(null);
-                                  void handleDeleteSong(s.id, s.title);
-                                }}
-                                style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                              >
-                                Eliminar
-                              </button>
+                              <div>
+                                <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.title}</div>
+                                <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
+                                  {s.artist ?? 'Sin artista'} · {s.original_key} {s.bpm ? `· ${s.bpm} BPM` : ''}
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleFavoriteSong(s.id)}
+                                  style={{ border: 'none', background: 'transparent', color: isFav ? '#e11d48' : palette.textSecondary, cursor: 'pointer', fontSize: '15px', padding: '2px 4px' }}
+                                >
+                                  {isFav ? '♥' : '♡'}
+                                </button>
+                                {isDirector && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenSongMenuId(menuOpen ? null : s.id);
+                                    }}
+                                    style={{ border: 'none', background: 'transparent', color: palette.textSecondary, cursor: 'pointer', fontSize: '15px', fontWeight: 800, padding: '2px 6px' }}
+                                  >
+                                    ···
+                                  </button>
+                                )}
+                              </div>
+
+                              {menuOpen && isDirector && (
+                                <div
+                                  role="menu"
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{
+                                    position: 'absolute',
+                                    right: '10px',
+                                    top: '40px',
+                                    minWidth: '140px',
+                                    backgroundColor: palette.cardStyle.backgroundColor as string,
+                                    border: `1px solid ${palette.borderColor}`,
+                                    borderRadius: '10px',
+                                    boxShadow: '0 10px 26px rgba(15, 23, 42, 0.16)',
+                                    padding: '4px 0',
+                                    zIndex: 50,
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenSongMenuId(null);
+                                      startEditingSong(s);
+                                    }}
+                                    style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenSongMenuId(null);
+                                      void handleDeleteSong(s.id, s.title);
+                                    }}
+                                    style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                  >
+                                    Eliminar
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
             </div>
           )}
 

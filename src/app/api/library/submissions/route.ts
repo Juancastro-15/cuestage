@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { isLibraryReviewer } from '@/lib/library-reviewer';
+
+const ALLOWED_STATUSES = new Set(['pending', 'approved', 'rejected', 'all']);
 
 const createSubmissionSchema = z.object({
   groupId: z.string().min(1),
@@ -60,6 +63,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'Canción no encontrada en el grupo' },
         { status: 404 }
+      );
+    }
+
+    if (song.source_global_song_id) {
+      return NextResponse.json(
+        { error: 'Esta canción ya proviene de la biblioteca global' },
+        { status: 409 }
       );
     }
 
@@ -130,18 +140,57 @@ export async function GET(request: NextRequest) {
     }
 
     const groupId = request.nextUrl.searchParams.get('groupId')?.trim() || null;
+    const rawStatus = (request.nextUrl.searchParams.get('status') || 'pending')
+      .trim()
+      .toLowerCase();
+    const status = ALLOWED_STATUSES.has(rawStatus) ? rawStatus : 'pending';
+    const reviewer = isLibraryReviewer(user.email);
 
-    const submissions = groupId
-      ? await sql`
-          SELECT * FROM global_song_submissions
-          WHERE source_group_id = ${groupId}
-          ORDER BY created_at DESC
-        `
-      : await sql`
-          SELECT * FROM global_song_submissions
-          WHERE status = 'pending'
-          ORDER BY created_at DESC
-        `;
+    if (groupId) {
+      const [membership] = await sql`
+        SELECT role FROM group_members
+        WHERE group_id = ${groupId} AND user_id = ${user.id}
+        LIMIT 1
+      `;
+      if (!membership && !reviewer) {
+        return NextResponse.json({ error: 'Sin acceso a este grupo' }, { status: 403 });
+      }
+
+      const submissions =
+        status === 'all'
+          ? await sql`
+              SELECT * FROM global_song_submissions
+              WHERE source_group_id = ${groupId}
+              ORDER BY created_at DESC
+            `
+          : await sql`
+              SELECT * FROM global_song_submissions
+              WHERE source_group_id = ${groupId}
+                AND status = ${status}
+              ORDER BY created_at DESC
+            `;
+
+      return NextResponse.json({ submissions });
+    }
+
+    if (!reviewer) {
+      return NextResponse.json(
+        { error: 'Solo los revisores autorizados pueden consultar la cola global' },
+        { status: 403 }
+      );
+    }
+
+    const submissions =
+      status === 'all'
+        ? await sql`
+            SELECT * FROM global_song_submissions
+            ORDER BY created_at DESC
+          `
+        : await sql`
+            SELECT * FROM global_song_submissions
+            WHERE status = ${status}
+            ORDER BY created_at DESC
+          `;
 
     return NextResponse.json({ submissions });
   } catch (error) {
