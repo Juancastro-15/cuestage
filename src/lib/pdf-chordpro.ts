@@ -18,15 +18,14 @@ const FOOTER_NOISE_RE =
 
 function normalizeRepeatMarkers(text: string): string {
   return text
-    .replace(/\/\/(?=\S)/g, '// ')
-    .replace(/(\S)\/\//g, '$1 //')
+    .replace(/\/\/\s+/g, '// ')
+    .replace(/\s+\/\//g, ' //')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 }
 
 function repairBrokenPdfLyrics(text: string): string {
   const repaired = text
-    // Une trozos de 1-2 letras con acento o minúsculas pegados a la palabra siguiente/anterior
     .replace(/\b([A-Za-zÁÉÍÓÚáéíóúñÑ]{1,2})\s+([áéíóúñ]{1,3})\b/g, (match, a, b) => {
       const pair = `${a} ${b}`.toLowerCase();
       const validPairs = new Set(['te va', 'se va', 'no es', 'si es', 'ya es', 'lo vi']);
@@ -53,47 +52,18 @@ function isChordLine(line: string): boolean {
   return chordCount >= Math.ceil(tokens.length * 0.65);
 }
 
-function snapToWordStart(text: string, rawIndex: number): number {
-  if (!text.length) return 0;
-  let idx = Math.max(0, Math.min(rawIndex, text.length));
-
-  if (idx < text.length && !/\s/.test(text[idx]) && idx > 0 && !/\s/.test(text[idx - 1])) {
-    while (idx > 0 && !/\s/.test(text[idx - 1])) {
-      idx -= 1;
-    }
-  }
-
-  while (idx < text.length && /\s/.test(text[idx])) {
-    idx += 1;
-  }
-
-  return idx;
+interface WordSpan {
+  start: number;
+  end: number;
 }
 
-function findChordAnchorIndex(lyric: string, rawIndex: number, chordSpan: number): number {
-  if (!lyric.length) return 0;
-
-  // Ancla acordes pegados al margen izquierdo al inicio de la letra
-  if (rawIndex <= 2) return 0;
-
-  const ratio = Math.min(1, Math.max(0, rawIndex / Math.max(chordSpan, 1)));
-  const approx = Math.round(ratio * lyric.length);
-
-  // Busca el inicio de palabra más cercano dentro de una tolerancia razonable
-  let best = approx;
-  let bestDist = Infinity;
-
-  for (let i = 0; i < lyric.length; i++) {
-    const isWordStart = i === 0 || (/\S/.test(lyric[i]) && /\s/.test(lyric[i - 1]));
-    if (!isWordStart) continue;
-    const dist = Math.abs(i - approx);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = i;
-    }
+function getWordSpans(text: string): WordSpan[] {
+  const spans: WordSpan[] = [];
+  for (const match of text.matchAll(/\S+/g)) {
+    const start = match.index ?? 0;
+    spans.push({ start, end: start + match[0].length });
   }
-
-  return bestDist <= 4 ? best : snapToWordStart(lyric, approx);
+  return spans;
 }
 
 function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
@@ -107,13 +77,34 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     return chordMatches.map((m) => `[${m[0]}]`).join(' ');
   }
 
+  const spans = getWordSpans(lyric);
+  if (spans.length === 0) return lyric;
+
   const chordSpan = Math.max(chordLine.trimEnd().length, 1);
-  const placements = chordMatches.map((m) => {
+
+  // Mapea cada acorde al índice de inicio de la palabra más cercana por proporción
+  const placements = chordMatches.map((m, idx) => {
     const rawIdx = m.index ?? 0;
-    return {
-      chord: m[0],
-      pos: findChordAnchorIndex(lyric, rawIdx, chordSpan),
-    };
+    if (idx === 0 && rawIdx <= 3) {
+      return { chord: m[0], pos: spans[0].start };
+    }
+
+    const ratio = Math.min(1, Math.max(0, rawIdx / chordSpan));
+    const targetChar = ratio * lyric.length;
+
+    let bestSpan = spans[0];
+    let bestDist = Infinity;
+
+    for (const span of spans) {
+      // Penaliza ligeramente caer justo en medio de una palabra si hay inicio cercano
+      const dist = Math.abs(span.start - targetChar);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSpan = span;
+      }
+    }
+
+    return { chord: m[0], pos: bestSpan.start };
   });
 
   const byPos = new Map<number, string[]>();
@@ -237,7 +228,6 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    // En PDFs tipo lacuerda.net suele venir primero el artista y debajo un título/subtítulo
     if (nonEmptyHeaderSeen === 0 && !artist && isMetadataOrHeaderCandidate(trimmed)) {
       artist = trimmed;
       nonEmptyHeaderSeen += 1;
