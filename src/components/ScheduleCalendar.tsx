@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { type ResolvedTheme } from '@/hooks/useCueStageSettings';
+import type { AvailabilityBlock } from '@/components/BlockAvailabilityModal';
 
 export interface CalendarEventItem {
   id: string;
@@ -15,11 +16,14 @@ export interface CalendarEventItem {
 
 interface ScheduleCalendarProps {
   events: CalendarEventItem[];
+  blocks?: AvailabilityBlock[];
   theme: ResolvedTheme;
   isDirector: boolean;
   onSelectEvent: (eventId: string) => void;
   onStartEvent: (eventId: string) => void;
   onCreateEventForDate?: (dateIso: string) => void;
+  onOpenBlockModal?: (dateIso: string) => void;
+  onDeleteBlock?: (blockId: string) => void;
 }
 
 const WEEKDAYS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'];
@@ -50,13 +54,23 @@ function getCalendarCells(year: number, month: number): Array<Date | null> {
   return cells;
 }
 
+function isDateInBlock(iso: string, block: AvailabilityBlock): boolean {
+  const start = block.startDate || block.endDate;
+  const end = block.endDate || block.startDate;
+  if (!start || !end) return false;
+  return iso >= start && iso <= end;
+}
+
 export function ScheduleCalendar({
   events,
+  blocks = [],
   theme,
   isDirector,
   onSelectEvent,
   onStartEvent,
   onCreateEventForDate,
+  onOpenBlockModal,
+  onDeleteBlock,
 }: ScheduleCalendarProps) {
   const isDark = theme === 'dark';
   const todayIso = useMemo(() => toDateIso(new Date()), []);
@@ -103,6 +117,10 @@ export function ScheduleCalendar({
   }, [selectedIso]);
 
   const selectedEvents = eventsByDate.get(selectedIso) ?? [];
+  const selectedBlocks = useMemo(
+    () => blocks.filter((b) => isDateInBlock(selectedIso, b)),
+    [blocks, selectedIso]
+  );
 
   const cardStyle: React.CSSProperties = {
     backgroundColor: isDark ? '#111827' : '#ffffff',
@@ -117,12 +135,36 @@ export function ScheduleCalendar({
   const textSecondary = isDark ? '#94a3b8' : '#64748b';
   const subtleBg = isDark ? '#0b1220' : '#f8fafc';
   const borderColor = isDark ? '#1f2937' : '#e2e8f0';
+  const blockBg = isDark ? '#292104' : '#fffbeb';
+  const blockBorder = isDark ? '#854d0e' : '#fde68a';
+  const blockText = isDark ? '#fef08a' : '#92400e';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '860px', width: '100%' }}>
-      <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 800, color: textPrimary }}>
-        Mi Horario
-      </h1>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 800, color: textPrimary }}>
+          Mi Horario
+        </h1>
+
+        {onOpenBlockModal && (
+          <button
+            type="button"
+            onClick={() => onOpenBlockModal(selectedIso)}
+            style={{
+              backgroundColor: isDark ? '#1e293b' : '#ffffff',
+              color: textPrimary,
+              border: `1px solid ${borderColor}`,
+              padding: '9px 14px',
+              borderRadius: '10px',
+              fontWeight: 700,
+              fontSize: '13px',
+              cursor: 'pointer',
+            }}
+          >
+            + Nuevo bloqueo
+          </button>
+        )}
+      </div>
 
       {/* Tarjeta del calendario mensual */}
       <section style={{ ...cardStyle, padding: '22px 24px' }}>
@@ -228,6 +270,7 @@ export function ScheduleCalendar({
             const isToday = iso === todayIso;
             const isSelected = iso === selectedIso;
             const hasEvents = (eventsByDate.get(iso)?.length ?? 0) > 0;
+            const hasBlocks = blocks.some((b) => isDateInBlock(iso, b));
 
             return (
               <div
@@ -259,15 +302,24 @@ export function ScheduleCalendar({
                 >
                   {cell.getDate()}
                 </button>
-                <span
-                  style={{
-                    width: '5px',
-                    height: '5px',
-                    borderRadius: '999px',
-                    marginTop: '2px',
-                    backgroundColor: hasEvents ? '#2563eb' : 'transparent',
-                  }}
-                />
+                <div style={{ display: 'flex', gap: '3px', marginTop: '2px', height: '5px' }}>
+                  <span
+                    style={{
+                      width: '5px',
+                      height: '5px',
+                      borderRadius: '999px',
+                      backgroundColor: hasEvents ? '#2563eb' : 'transparent',
+                    }}
+                  />
+                  <span
+                    style={{
+                      width: '5px',
+                      height: '5px',
+                      borderRadius: '999px',
+                      backgroundColor: hasBlocks ? '#d97706' : 'transparent',
+                    }}
+                  />
+                </div>
               </div>
             );
           })}
@@ -276,11 +328,80 @@ export function ScheduleCalendar({
 
       {/* Detalle del día seleccionado */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: textPrimary }}>
-          {selectedDateLabel}
-        </h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: textPrimary }}>
+            {selectedDateLabel}
+          </h2>
+          <div style={{ display: 'flex', gap: '12px', fontSize: '11px', color: textSecondary }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span style={{ width: '7px', height: '7px', borderRadius: '999px', backgroundColor: '#2563eb' }} />
+              Evento
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span style={{ width: '7px', height: '7px', borderRadius: '999px', backgroundColor: '#d97706' }} />
+              Bloqueo
+            </span>
+          </div>
+        </div>
 
-        <section style={{ ...cardStyle, padding: '24px' }}>
+        <section style={{ ...cardStyle, padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {selectedBlocks.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {selectedBlocks.map((blk) => (
+                <div
+                  key={blk.id}
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    backgroundColor: blockBg,
+                    border: `1px solid ${blockBorder}`,
+                    color: blockText,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                      Bloqueo: {blk.reason}
+                    </div>
+                    <div style={{ fontSize: '12px', opacity: 0.9, marginTop: '2px' }}>
+                      {blk.userName} ·{' '}
+                      {blk.startDate === blk.endDate
+                        ? blk.startDate
+                        : `${blk.startDate} → ${blk.endDate}`}{' '}
+                      ·{' '}
+                      {blk.allDay
+                        ? 'Todo el día'
+                        : `${blk.startTime || '08:00'} - ${blk.endTime || '12:00'}`}
+                    </div>
+                  </div>
+
+                  {onDeleteBlock && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteBlock(blk.id)}
+                      style={{
+                        backgroundColor: 'transparent',
+                        color: blockText,
+                        border: `1px solid ${blockBorder}`,
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Quitar
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           {selectedEvents.length === 0 ? (
             <div
               style={{
@@ -288,35 +409,56 @@ export function ScheduleCalendar({
                 flexDirection: 'column',
                 alignItems: 'center',
                 textAlign: 'center',
-                padding: '18px 12px',
+                padding: selectedBlocks.length > 0 ? '8px 12px 4px' : '18px 12px',
                 gap: '8px',
               }}
             >
               <div style={{ fontSize: '16px', fontWeight: 700, color: textPrimary }}>
                 Nada planificado este día
               </div>
-              <p style={{ margin: 0, fontSize: '13px', color: textSecondary, maxWidth: '340px' }}>
-                No hay eventos programados para esta fecha.
+              <p style={{ margin: 0, fontSize: '13px', color: textSecondary, maxWidth: '380px' }}>
+                {selectedBlocks.length > 0
+                  ? 'Hay bloqueos registrados en esta fecha para que el equipo no programe eventos.'
+                  : '¿Estarás fuera este día? Añade un bloqueo para que tu equipo sepa que no debe programarte.'}
               </p>
-              {isDirector && onCreateEventForDate && (
-                <button
-                  type="button"
-                  onClick={() => onCreateEventForDate(selectedIso)}
-                  style={{
-                    marginTop: '8px',
-                    backgroundColor: '#1d72f3',
-                    color: '#ffffff',
-                    border: 'none',
-                    padding: '10px 16px',
-                    borderRadius: '10px',
-                    fontWeight: 700,
-                    fontSize: '13px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  + Programar evento
-                </button>
-              )}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' }}>
+                {onOpenBlockModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenBlockModal(selectedIso)}
+                    style={{
+                      backgroundColor: '#1d72f3',
+                      color: '#ffffff',
+                      border: 'none',
+                      padding: '10px 16px',
+                      borderRadius: '10px',
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Nuevo bloqueo
+                  </button>
+                )}
+                {isDirector && onCreateEventForDate && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateEventForDate(selectedIso)}
+                    style={{
+                      backgroundColor: subtleBg,
+                      color: textPrimary,
+                      border: `1px solid ${borderColor}`,
+                      padding: '10px 16px',
+                      borderRadius: '10px',
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    + Programar evento
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

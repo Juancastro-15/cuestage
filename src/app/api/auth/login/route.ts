@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
 
     const emailNormalized = parsed.data.email.trim().toLowerCase();
     const [user] = await sql`
-      SELECT id, name, email, password_hash, role
+      SELECT id, name, email, password_hash, role, username, phone, avatar_url
       FROM users
       WHERE LOWER(email) = ${emailNormalized}
       LIMIT 1
@@ -45,9 +45,18 @@ export async function POST(request: NextRequest) {
       name: String(user.name),
       email: String(user.email),
       role,
+      username: user.username ? String(user.username) : null,
+      phone: user.phone ? String(user.phone) : null,
+      avatar_url: user.avatar_url ? String(user.avatar_url) : null,
     };
 
-    const token = createSessionToken(sessionUser);
+    const token = createSessionToken({
+      id: sessionUser.id,
+      name: sessionUser.name,
+      email: sessionUser.email,
+      role: sessionUser.role,
+    });
+
     const res = NextResponse.json({ user: sessionUser }, { status: 200 });
 
     res.cookies.set(SESSION_COOKIE_NAME, token, {

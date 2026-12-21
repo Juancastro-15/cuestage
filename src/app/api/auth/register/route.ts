@@ -22,6 +22,17 @@ function generateInviteCode(): string {
   return `CUE-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
+function buildDefaultUsername(name: string, email: string): string {
+  const base = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toLowerCase();
+  const prefix = base.length >= 4 ? base.slice(0, 14) : email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || 'usuario';
+  const suffix = crypto.randomBytes(2).toString('hex');
+  return `${prefix}_${suffix}`.slice(0, 60);
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -47,11 +58,12 @@ export async function POST(request: NextRequest) {
     }
 
     const passwordHash = hashPassword(parsed.data.password);
+    const defaultUsername = buildDefaultUsername(name, emailNormalized);
 
     const [createdUser] = await sql`
-      INSERT INTO users (name, email, password_hash, role)
-      VALUES (${name}, ${emailNormalized}, ${passwordHash}, 'musico')
-      RETURNING id, name, email
+      INSERT INTO users (name, email, password_hash, role, username)
+      VALUES (${name}, ${emailNormalized}, ${passwordHash}, 'musico', ${defaultUsername})
+      RETURNING id, name, email, username, phone, avatar_url
     `;
 
     const defaultGroupName = `Grupo de ${name.split(' ')[0] || name}`;
@@ -73,9 +85,18 @@ export async function POST(request: NextRequest) {
       name: String(createdUser.name),
       email: String(createdUser.email),
       role: 'director' as UserRole,
+      username: createdUser.username ? String(createdUser.username) : null,
+      phone: createdUser.phone ? String(createdUser.phone) : null,
+      avatar_url: createdUser.avatar_url ? String(createdUser.avatar_url) : null,
     };
 
-    const token = createSessionToken(sessionUser);
+    const token = createSessionToken({
+      id: sessionUser.id,
+      name: sessionUser.name,
+      email: sessionUser.email,
+      role: sessionUser.role,
+    });
+
     const res = NextResponse.json(
       { user: sessionUser, defaultGroup: createdGroup },
       { status: 201 }

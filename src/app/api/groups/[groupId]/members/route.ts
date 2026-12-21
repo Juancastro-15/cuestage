@@ -35,6 +35,9 @@ export async function GET(
         gm.user_id,
         u.name,
         u.email,
+        u.username,
+        u.phone,
+        u.avatar_url,
         gm.role,
         gm.joined_at
       FROM group_members gm
