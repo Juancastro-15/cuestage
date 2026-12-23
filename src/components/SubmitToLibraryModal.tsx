@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface SubmittableSong {
@@ -11,6 +11,8 @@ export interface SubmittableSong {
   bpm: number | null;
   time_signature: string;
   source_global_song_id?: string | null;
+  library_status?: 'none' | 'pending' | 'approved' | 'rejected' | null;
+  has_library_submission?: boolean;
 }
 
 interface SubmitToLibraryModalProps {
@@ -40,8 +42,19 @@ export function SubmitToLibraryModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const alreadyInLibrary =
+    Boolean(song.source_global_song_id) ||
+    Boolean(song.has_library_submission) ||
+    song.library_status === 'pending' ||
+    song.library_status === 'approved';
 
   const setOpenState = (next: boolean) => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
     if (isControlled) {
       if (!next) onClose?.();
     } else {
@@ -51,6 +64,11 @@ export function SubmitToLibraryModal({
 
   useEffect(() => {
     setMounted(true);
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -58,6 +76,7 @@ export function SubmitToLibraryModal({
     setError(null);
     setSuccess(null);
     setRightsConfirmed(false);
+    setTagsText('adoracion, banda');
   }, [open, song.id]);
 
   useEffect(() => {
@@ -70,7 +89,7 @@ export function SubmitToLibraryModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isControlled, onClose]);
 
-  if (song.source_global_song_id) {
+  if (alreadyInLibrary) {
     return null;
   }
 
@@ -123,6 +142,13 @@ export function SubmitToLibraryModal({
       }
       setSuccess('Aporte enviado a revisión. Quedará visible al aprobarse.');
       await onSubmitted?.();
+
+      if (isControlled && onClose) {
+        closeTimerRef.current = window.setTimeout(() => {
+          closeTimerRef.current = null;
+          onClose();
+        }, 1200);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al enviar el aporte');
     } finally {

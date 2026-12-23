@@ -155,6 +155,8 @@ interface SongRecord {
   content_chordpro: string;
   general_notes: string | null;
   source_global_song_id?: string | null;
+  library_status?: 'none' | 'pending' | 'approved' | 'rejected' | null;
+  has_library_submission?: boolean;
   is_favorite?: boolean;
 }
 
@@ -162,6 +164,7 @@ const EVENT_META_STORAGE_KEY = 'cuestage:event_meta:v1';
 const FAVORITE_SONGS_KEY = 'cuestage:favorite_songs:v1';
 const NOTIFICATIONS_STORAGE_KEY = 'cuestage:notifications:v1';
 const SEEN_GROUPS_STORAGE_KEY = 'cuestage:seen_groups:v1';
+const SUBMITTED_SONGS_SESSION_KEY = 'cuestage:submitted_library_songs:v1';
 
 const DEFAULT_EVENT_META: EventMeta = {
   time: '08:00',
@@ -331,6 +334,7 @@ export default function CueStageHomePage() {
   const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>([]);
   const [openSongMenuId, setOpenSongMenuId] = useState<string | null>(null);
   const [songToSubmitToLibrary, setSongToSubmitToLibrary] = useState<SongRecord | null>(null);
+  const [submittedSongIds, setSubmittedSongIds] = useState<string[]>([]);
 
   // Edición de evento activo
   const [editingEvent, setEditingEvent] = useState<boolean>(false);
@@ -421,6 +425,26 @@ export default function CueStageHomePage() {
       // Ignorar errores de lectura
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(SUBMITTED_SONGS_SESSION_KEY);
+      if (raw) {
+        setSubmittedSongIds(JSON.parse(raw) as string[]);
+      }
+    } catch {
+      // Ignorar errores de lectura
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!openSongMenuId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenSongMenuId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openSongMenuId]);
 
   useEffect(() => {
     try {
@@ -660,6 +684,43 @@ export default function CueStageHomePage() {
   const canManageGroup = canInviteMembers || canAssignAdmin || canRemoveMembers;
   const canManageEvents = hasGroupPermission(effectiveRole, 'edit_repertoire');
   const canManageSongs = hasGroupPermission(effectiveRole, 'add_edit_song');
+
+  const normalizeSongSignature = (
+    s: Pick<SongRecord, 'title' | 'artist' | 'original_key'>
+  ) =>
+    `${s.title.trim().toLowerCase()}::${(s.artist ?? '').trim().toLowerCase()}::${s.original_key.trim().toLowerCase()}`;
+
+  const submittedSignatures = useMemo(() => {
+    const set = new Set<string>();
+    for (const id of submittedSongIds) {
+      const found = songs.find((s) => s.id === id);
+      if (found) set.add(normalizeSongSignature(found));
+    }
+    return set;
+  }, [submittedSongIds, songs]);
+
+  function markSongAsSubmittedToLibrary(songId: string) {
+    setSubmittedSongIds((prev) => {
+      if (prev.includes(songId)) return prev;
+      const next = [...prev, songId];
+      try {
+        window.sessionStorage.setItem(SUBMITTED_SONGS_SESSION_KEY, JSON.stringify(next));
+      } catch {
+        // Ignorar errores de escritura
+      }
+      return next;
+    });
+  }
+
+  function canSubmitSongToLibrary(s: SongRecord): boolean {
+    if (!hasGroupPermission(effectiveRole, 'share_song_library')) return false;
+    if (s.source_global_song_id) return false;
+    if (s.has_library_submission) return false;
+    if (s.library_status === 'pending' || s.library_status === 'approved') return false;
+    if (submittedSongIds.includes(s.id)) return false;
+    if (submittedSignatures.has(normalizeSongSignature(s))) return false;
+    return true;
+  }
 
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -3644,14 +3705,21 @@ export default function CueStageHomePage() {
                                       {editingItemId === activeItem.item_id ? 'Cancelar' : 'Editar ítem'}
                                     </button>
                                   )}
-                                  {hasGroupPermission(effectiveRole, 'share_song_library') && selectedGroupId && activeSongRecord && !activeSongRecord.source_global_song_id && (
-                                    <SubmitToLibraryModal
-                                      groupId={selectedGroupId}
-                                      song={activeSongRecord}
-                                      theme={resolvedTheme}
-                                      onSubmitted={() => setStatusMessage('Canción enviada a revisión para la Biblioteca Global')}
-                                    />
-                                  )}
+                                  {selectedGroupId &&
+                                    activeSongRecord &&
+                                    canSubmitSongToLibrary(activeSongRecord) && (
+                                      <SubmitToLibraryModal
+                                        groupId={selectedGroupId}
+                                        song={activeSongRecord}
+                                        theme={resolvedTheme}
+                                        onSubmitted={() => {
+                                          markSongAsSubmittedToLibrary(activeSongRecord.id);
+                                          setStatusMessage(
+                                            'Canción enviada a revisión para la Biblioteca Global'
+                                          );
+                                        }}
+                                      />
+                                    )}
                                   <span style={{ fontSize: '12px', color: palette.textSecondary, fontWeight: 600 }}>Tono en vivo:</span>
                                   <select
                                     value={displayedKey}
@@ -4118,10 +4186,7 @@ export default function CueStageHomePage() {
                               const isFav = favoriteSongIds.includes(s.id);
                               const inEvent = usedSongIdsInActiveEvent.has(s.id);
                               const menuOpen = openSongMenuId === s.id;
-                              const canShowMenu =
-                                canManageSongs ||
-                                (hasGroupPermission(effectiveRole, 'share_song_library') &&
-                                  !s.source_global_song_id);
+                              const canShowMenu = canManageSongs || canSubmitSongToLibrary(s);
                               return (
                                 <tr key={s.id} style={{ borderBottom: `1px solid ${palette.borderColor}` }}>
                                   <td style={{ padding: '11px 8px', fontWeight: 700 }}>{s.title}</td>
@@ -4207,19 +4272,18 @@ export default function CueStageHomePage() {
                                             Editar
                                           </button>
                                         )}
-                                        {hasGroupPermission(effectiveRole, 'share_song_library') &&
-                                          !s.source_global_song_id && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setOpenSongMenuId(null);
-                                                setSongToSubmitToLibrary(s);
-                                              }}
-                                              style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
-                                            >
-                                              Aportar a biblioteca
-                                            </button>
-                                          )}
+                                        {canSubmitSongToLibrary(s) && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenSongMenuId(null);
+                                              setSongToSubmitToLibrary(s);
+                                            }}
+                                            style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
+                                          >
+                                            Aportar a biblioteca
+                                          </button>
+                                        )}
                                         {hasGroupPermission(effectiveRole, 'delete_song') && (
                                           <button
                                             type="button"
@@ -4246,10 +4310,7 @@ export default function CueStageHomePage() {
                         {filteredSongs.map((s) => {
                           const isFav = favoriteSongIds.includes(s.id);
                           const menuOpen = openSongMenuId === s.id;
-                          const canShowMenu =
-                            canManageSongs ||
-                            (hasGroupPermission(effectiveRole, 'share_song_library') &&
-                              !s.source_global_song_id);
+                          const canShowMenu = canManageSongs || canSubmitSongToLibrary(s);
                           return (
                             <div
                               key={s.id}
@@ -4323,19 +4384,18 @@ export default function CueStageHomePage() {
                                       Editar
                                     </button>
                                   )}
-                                  {hasGroupPermission(effectiveRole, 'share_song_library') &&
-                                    !s.source_global_song_id && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setOpenSongMenuId(null);
-                                          setSongToSubmitToLibrary(s);
-                                        }}
-                                        style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
-                                      >
-                                        Aportar a biblioteca
-                                      </button>
-                                    )}
+                                  {canSubmitSongToLibrary(s) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenSongMenuId(null);
+                                        setSongToSubmitToLibrary(s);
+                                      }}
+                                      style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
+                                    >
+                                      Aportar a biblioteca
+                                    </button>
+                                  )}
                                   {hasGroupPermission(effectiveRole, 'delete_song') && (
                                     <button
                                       type="button"
@@ -4659,6 +4719,7 @@ export default function CueStageHomePage() {
               open={Boolean(songToSubmitToLibrary)}
               onClose={() => setSongToSubmitToLibrary(null)}
               onSubmitted={() => {
+                markSongAsSubmittedToLibrary(songToSubmitToLibrary.id);
                 setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
               }}
             />
