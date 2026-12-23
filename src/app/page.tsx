@@ -330,6 +330,7 @@ export default function CueStageHomePage() {
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [favoriteSongIds, setFavoriteSongIds] = useState<string[]>([]);
   const [openSongMenuId, setOpenSongMenuId] = useState<string | null>(null);
+  const [songToSubmitToLibrary, setSongToSubmitToLibrary] = useState<SongRecord | null>(null);
 
   // Edición de evento activo
   const [editingEvent, setEditingEvent] = useState<boolean>(false);
@@ -682,7 +683,8 @@ export default function CueStageHomePage() {
     blockModalOpen ||
     inviteModalOpen ||
     rolesModalOpen ||
-    notificationsOpen;
+    notificationsOpen ||
+    Boolean(songToSubmitToLibrary);
 
   useAutoSync({
     enabled: Boolean(user && selectedGroupId && !stageMode && !isAnyEditorOpen),
@@ -976,6 +978,7 @@ export default function CueStageHomePage() {
 
   async function handleSelectGroup(groupId: string) {
     setOpenSongMenuId(null);
+    setSongToSubmitToLibrary(null);
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
@@ -1143,6 +1146,7 @@ export default function CueStageHomePage() {
     setSongs([]);
     setFavoriteSongIds([]);
     setOpenSongMenuId(null);
+    setSongToSubmitToLibrary(null);
     setStatusMessage('');
   }
 
@@ -4114,6 +4118,10 @@ export default function CueStageHomePage() {
                               const isFav = favoriteSongIds.includes(s.id);
                               const inEvent = usedSongIdsInActiveEvent.has(s.id);
                               const menuOpen = openSongMenuId === s.id;
+                              const canShowMenu =
+                                canManageSongs ||
+                                (hasGroupPermission(effectiveRole, 'share_song_library') &&
+                                  !s.source_global_song_id);
                               return (
                                 <tr key={s.id} style={{ borderBottom: `1px solid ${palette.borderColor}` }}>
                                   <td style={{ padding: '11px 8px', fontWeight: 700 }}>{s.title}</td>
@@ -4145,7 +4153,7 @@ export default function CueStageHomePage() {
                                         {isFav ? '♥' : '♡'}
                                       </button>
 
-                                      {canManageSongs && (
+                                      {canShowMenu && (
                                         <button
                                           type="button"
                                           aria-label="Más acciones"
@@ -4169,7 +4177,7 @@ export default function CueStageHomePage() {
                                       )}
                                     </div>
 
-                                    {menuOpen && canManageSongs && (
+                                    {menuOpen && canShowMenu && (
                                       <div
                                         role="menu"
                                         onClick={(e) => e.stopPropagation()}
@@ -4177,7 +4185,7 @@ export default function CueStageHomePage() {
                                           position: 'absolute',
                                           right: '8px',
                                           top: '42px',
-                                          minWidth: '150px',
+                                          minWidth: '175px',
                                           backgroundColor: palette.cardStyle.backgroundColor as string,
                                           border: `1px solid ${palette.borderColor}`,
                                           borderRadius: '10px',
@@ -4187,16 +4195,31 @@ export default function CueStageHomePage() {
                                           textAlign: 'left',
                                         }}
                                       >
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setOpenSongMenuId(null);
-                                            startEditingSong(s);
-                                          }}
-                                          style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                        >
-                                          Editar
-                                        </button>
+                                        {canManageSongs && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenSongMenuId(null);
+                                              startEditingSong(s);
+                                            }}
+                                            style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                          >
+                                            Editar
+                                          </button>
+                                        )}
+                                        {hasGroupPermission(effectiveRole, 'share_song_library') &&
+                                          !s.source_global_song_id && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenSongMenuId(null);
+                                                setSongToSubmitToLibrary(s);
+                                              }}
+                                              style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
+                                            >
+                                              Aportar a biblioteca
+                                            </button>
+                                          )}
                                         {hasGroupPermission(effectiveRole, 'delete_song') && (
                                           <button
                                             type="button"
@@ -4223,6 +4246,10 @@ export default function CueStageHomePage() {
                         {filteredSongs.map((s) => {
                           const isFav = favoriteSongIds.includes(s.id);
                           const menuOpen = openSongMenuId === s.id;
+                          const canShowMenu =
+                            canManageSongs ||
+                            (hasGroupPermission(effectiveRole, 'share_song_library') &&
+                              !s.source_global_song_id);
                           return (
                             <div
                               key={s.id}
@@ -4253,7 +4280,7 @@ export default function CueStageHomePage() {
                                 >
                                   {isFav ? '♥' : '♡'}
                                 </button>
-                                {canManageSongs && (
+                                {canShowMenu && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -4267,7 +4294,7 @@ export default function CueStageHomePage() {
                                 )}
                               </div>
 
-                              {menuOpen && canManageSongs && (
+                              {menuOpen && canShowMenu && (
                                 <div
                                   role="menu"
                                   onClick={(e) => e.stopPropagation()}
@@ -4275,7 +4302,7 @@ export default function CueStageHomePage() {
                                     position: 'absolute',
                                     right: '10px',
                                     top: '40px',
-                                    minWidth: '140px',
+                                    minWidth: '170px',
                                     backgroundColor: palette.cardStyle.backgroundColor as string,
                                     border: `1px solid ${palette.borderColor}`,
                                     borderRadius: '10px',
@@ -4284,16 +4311,31 @@ export default function CueStageHomePage() {
                                     zIndex: 50,
                                   }}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenSongMenuId(null);
-                                      startEditingSong(s);
-                                    }}
-                                    style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                  >
-                                    Editar
-                                  </button>
+                                  {canManageSongs && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenSongMenuId(null);
+                                        startEditingSong(s);
+                                      }}
+                                      style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.textPrimary, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                    >
+                                      Editar
+                                    </button>
+                                  )}
+                                  {hasGroupPermission(effectiveRole, 'share_song_library') &&
+                                    !s.source_global_song_id && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setOpenSongMenuId(null);
+                                          setSongToSubmitToLibrary(s);
+                                        }}
+                                        style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.linkColor, fontSize: '13px', fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
+                                      >
+                                        Aportar a biblioteca
+                                      </button>
+                                    )}
                                   {hasGroupPermission(effectiveRole, 'delete_song') && (
                                     <button
                                       type="button"
@@ -4608,6 +4650,19 @@ export default function CueStageHomePage() {
               void handleSaveAvailabilityBlock(blk);
             }}
           />
+
+          {songToSubmitToLibrary && (
+            <SubmitToLibraryModal
+              groupId={selectedGroupId}
+              song={songToSubmitToLibrary}
+              theme={resolvedTheme}
+              open={Boolean(songToSubmitToLibrary)}
+              onClose={() => setSongToSubmitToLibrary(null)}
+              onSubmitted={() => {
+                setStatusMessage('Canción enviada a revisión para la Biblioteca Global');
+              }}
+            />
+          )}
         </>
       )}
 

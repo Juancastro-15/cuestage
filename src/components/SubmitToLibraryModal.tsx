@@ -17,6 +17,8 @@ interface SubmitToLibraryModalProps {
   groupId: string;
   song: SubmittableSong;
   theme?: 'light' | 'dark' | 'system';
+  open?: boolean;
+  onClose?: () => void;
   onSubmitted?: () => Promise<void> | void;
 }
 
@@ -24,9 +26,14 @@ export function SubmitToLibraryModal({
   groupId,
   song,
   theme = 'light',
+  open: controlledOpen,
+  onClose,
   onSubmitted,
 }: SubmitToLibraryModalProps) {
-  const [open, setOpen] = useState(false);
+  const isControlled = typeof controlledOpen === 'boolean';
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = isControlled ? controlledOpen : internalOpen;
+
   const [mounted, setMounted] = useState(false);
   const [tagsText, setTagsText] = useState('adoracion, banda');
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
@@ -34,18 +41,34 @@ export function SubmitToLibraryModal({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  const setOpenState = (next: boolean) => {
+    if (isControlled) {
+      if (!next) onClose?.();
+    } else {
+      setInternalOpen(next);
+    }
+  };
+
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
     if (!open) return;
+    setError(null);
+    setSuccess(null);
+    setRightsConfirmed(false);
+  }, [open, song.id]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') setOpenState(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isControlled, onClose]);
 
   if (song.source_global_song_id) {
     return null;
@@ -112,7 +135,7 @@ export function SubmitToLibraryModal({
       role="dialog"
       aria-modal="true"
       aria-label="Aportar canción a la biblioteca global"
-      onClick={() => setOpen(false)}
+      onClick={() => setOpenState(false)}
       style={{
         position: 'fixed',
         inset: 0,
@@ -220,7 +243,7 @@ export function SubmitToLibraryModal({
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={() => setOpenState(false)}
             style={{
               backgroundColor: palette.surface,
               color: palette.text,
@@ -257,27 +280,24 @@ export function SubmitToLibraryModal({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          setError(null);
-          setSuccess(null);
-          setRightsConfirmed(false);
-          setOpen(true);
-        }}
-        style={{
-          backgroundColor: '#eef2ff',
-          color: '#3730a3',
-          border: '1px solid #c7d2fe',
-          padding: '7px 12px',
-          borderRadius: '8px',
-          fontSize: '12px',
-          fontWeight: 700,
-          cursor: 'pointer',
-        }}
-      >
-        Aportar a biblioteca
-      </button>
+      {!isControlled && (
+        <button
+          type="button"
+          onClick={() => setOpenState(true)}
+          style={{
+            backgroundColor: '#eef2ff',
+            color: '#3730a3',
+            border: '1px solid #c7d2fe',
+            padding: '7px 12px',
+            borderRadius: '8px',
+            fontSize: '12px',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          Aportar a biblioteca
+        </button>
+      )}
       {mounted && modal ? createPortal(modal, document.body) : null}
     </>
   );
