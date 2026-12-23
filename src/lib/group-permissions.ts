@@ -14,11 +14,11 @@ export const GROUP_ROLES: GroupRole[] = [
 ];
 
 export const ROLE_LABELS: Record<GroupRole, string> = {
-  propietario: 'Propietario',
+  propietario: 'Director', // o 'Líder / Propietario'
   administrador: 'Administrador',
   editor: 'Editor',
   programador: 'Programador',
-  miembro: 'Miembro',
+  miembro: 'Músico', // o 'Miembro'
 };
 
 export type PermissionKey =
