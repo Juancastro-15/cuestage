@@ -943,7 +943,7 @@ export default function CueStageHomePage() {
     setStatusMessage('Perfil guardado en Neon');
   }
 
-  async function loadGroupContent(
+async function loadGroupContent(
     groupId: string,
     preferredSetlistId?: string,
     currentSelectedSetlistId?: string
@@ -954,6 +954,7 @@ export default function CueStageHomePage() {
       setItems([]);
       setSongs([]);
       setFavoriteSongIds([]);
+      setSubmittedSongIds([]);
       setAvailabilityBlocks([]);
       return;
     }
@@ -981,7 +982,28 @@ export default function CueStageHomePage() {
       } catch {
         // Ignorar errores de escritura
       }
-    }
+
+      const serverSubmittedIds: string[] = Array.isArray(sData.submitted_song_ids)
+        ? sData.submitted_song_ids
+        : loadedSongs
+            .filter(
+              (s) =>
+                Boolean(s.has_library_submission) ||
+                s.library_status === 'pending' ||
+                s.library_status === 'approved'
+            )
+            .map((s) => s.id);
+
+      setSubmittedSongIds(serverSubmittedIds);
+      try {
+        window.sessionStorage.setItem(
+          SUBMITTED_SONGS_SESSION_KEY,
+          JSON.stringify(serverSubmittedIds)
+        );
+      } catch {
+        // Ignorar errores de escritura
+      }
+    } // 👈 solo esta llave cierra `if (songsRes.ok)`
 
     if (setlistsRes.ok) {
       const slData = await setlistsRes.json();

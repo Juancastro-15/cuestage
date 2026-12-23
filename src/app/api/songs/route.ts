@@ -39,10 +39,21 @@ export async function GET(request: NextRequest) {
         ? await sql`
             SELECT
               s.*,
-              (sf.song_id IS NOT NULL) AS is_favorite
+              (sf.song_id IS NOT NULL) AS is_favorite,
+              COALESCE(sub.status, 'none') AS library_status,
+              (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
             FROM songs s
             LEFT JOIN song_favorites sf
               ON sf.song_id = s.id AND sf.user_id = ${user.id}
+            LEFT JOIN LATERAL (
+              SELECT id, status
+              FROM global_song_submissions gss
+              WHERE gss.source_song_id = s.id
+                AND gss.group_id = s.group_id
+                AND gss.status IN ('pending', 'approved')
+              ORDER BY gss.created_at DESC
+              LIMIT 1
+            ) sub ON true
             WHERE s.group_id = ${groupId}
               AND (s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'})
             ORDER BY s.title ASC
@@ -50,10 +61,21 @@ export async function GET(request: NextRequest) {
         : await sql`
             SELECT
               s.*,
-              (sf.song_id IS NOT NULL) AS is_favorite
+              (sf.song_id IS NOT NULL) AS is_favorite,
+              COALESCE(sub.status, 'none') AS library_status,
+              (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
             FROM songs s
             LEFT JOIN song_favorites sf
               ON sf.song_id = s.id AND sf.user_id = ${user.id}
+            LEFT JOIN LATERAL (
+              SELECT id, status
+              FROM global_song_submissions gss
+              WHERE gss.source_song_id = s.id
+                AND gss.group_id = s.group_id
+                AND gss.status IN ('pending', 'approved')
+              ORDER BY gss.created_at DESC
+              LIMIT 1
+            ) sub ON true
             WHERE s.group_id = ${groupId}
             ORDER BY s.title ASC
           `;
@@ -62,31 +84,61 @@ export async function GET(request: NextRequest) {
         .filter((s) => Boolean(s.is_favorite))
         .map((s) => s.id as string);
 
-      return NextResponse.json({ songs, favorite_song_ids: favoriteSongIds });
+      const submittedSongIds = songs
+        .filter((s) => Boolean(s.has_library_submission))
+        .map((s) => s.id as string);
+
+      return NextResponse.json({
+        songs,
+        favorite_song_ids: favoriteSongIds,
+        submitted_song_ids: submittedSongIds,
+      });
     }
 
     const songs = q
       ? await sql`
           SELECT
             s.*,
-            (sf.song_id IS NOT NULL) AS is_favorite
+            (sf.song_id IS NOT NULL) AS is_favorite,
+            COALESCE(sub.status, 'none') AS library_status,
+            (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
           FROM songs s
           INNER JOIN group_members gm
             ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
           LEFT JOIN song_favorites sf
             ON sf.song_id = s.id AND sf.user_id = ${user.id}
+          LEFT JOIN LATERAL (
+            SELECT id, status
+            FROM global_song_submissions gss
+            WHERE gss.source_song_id = s.id
+              AND gss.group_id = s.group_id
+              AND gss.status IN ('pending', 'approved')
+            ORDER BY gss.created_at DESC
+            LIMIT 1
+          ) sub ON true
           WHERE s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'}
           ORDER BY s.title ASC
         `
       : await sql`
           SELECT
             s.*,
-            (sf.song_id IS NOT NULL) AS is_favorite
+            (sf.song_id IS NOT NULL) AS is_favorite,
+            COALESCE(sub.status, 'none') AS library_status,
+            (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
           FROM songs s
           INNER JOIN group_members gm
             ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
           LEFT JOIN song_favorites sf
             ON sf.song_id = s.id AND sf.user_id = ${user.id}
+          LEFT JOIN LATERAL (
+            SELECT id, status
+            FROM global_song_submissions gss
+            WHERE gss.source_song_id = s.id
+              AND gss.group_id = s.group_id
+              AND gss.status IN ('pending', 'approved')
+            ORDER BY gss.created_at DESC
+            LIMIT 1
+          ) sub ON true
           ORDER BY s.title ASC
         `;
 
@@ -94,7 +146,15 @@ export async function GET(request: NextRequest) {
       .filter((s) => Boolean(s.is_favorite))
       .map((s) => s.id as string);
 
-    return NextResponse.json({ songs, favorite_song_ids: favoriteSongIds });
+    const submittedSongIds = songs
+      .filter((s) => Boolean(s.has_library_submission))
+      .map((s) => s.id as string);
+
+    return NextResponse.json({
+      songs,
+      favorite_song_ids: favoriteSongIds,
+      submitted_song_ids: submittedSongIds,
+    });
   } catch (error) {
     console.error('GET /api/songs:', error);
     return NextResponse.json({ error: 'Error al listar canciones' }, { status: 500 });
@@ -166,7 +226,17 @@ export async function POST(request: NextRequest) {
       RETURNING *
     `;
 
-    return NextResponse.json({ song: { ...song, is_favorite: false } }, { status: 201 });
+    return NextResponse.json(
+      {
+        song: {
+          ...song,
+          is_favorite: false,
+          library_status: 'none',
+          has_library_submission: false,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error) {
     console.error('POST /api/songs:', error);
     return NextResponse.json({ error: 'Error al crear canción' }, { status: 500 });

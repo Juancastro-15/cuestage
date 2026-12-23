@@ -17,7 +17,7 @@ function slugifyGlobalId(title: string, id: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 40);
-  return `global-${base || 'song'}-${id.slice(-6)}`;
+  return `global-${base || 'song'}-${id.slice(-8)}`;
 }
 
 export async function POST(
@@ -88,11 +88,13 @@ export async function POST(
         ON CONFLICT (id) DO NOTHING
       `;
 
-      await sql`
-        UPDATE songs
-        SET source_global_song_id = COALESCE(source_global_song_id, ${publishedGlobalSongId})
-        WHERE id = ${sub.source_song_id}
-      `;
+      if (sub.source_song_id) {
+        await sql`
+          UPDATE songs
+          SET source_global_song_id = COALESCE(source_global_song_id, ${publishedGlobalSongId})
+          WHERE id = ${sub.source_song_id}
+        `;
+      }
     }
 
     const [updated] = await sql`
@@ -104,8 +106,16 @@ export async function POST(
         reviewed_at = now(),
         reviewed_by = ${user.id}
       WHERE id = ${submissionId}
+        AND status = 'pending'
       RETURNING *
     `;
+
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'El aporte ya fue procesado por otro revisor' },
+        { status: 409 }
+      );
+    }
 
     return NextResponse.json({ submission: updated, globalSongId: publishedGlobalSongId });
   } catch (error) {
