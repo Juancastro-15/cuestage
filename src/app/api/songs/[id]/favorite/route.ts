@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+
+const uuidSchema = z.string().uuid();
 
 export async function POST(
   _req: NextRequest,
@@ -13,12 +16,15 @@ export async function POST(
     }
 
     const { id: songId } = await context.params;
+    if (!uuidSchema.safeParse(songId).success) {
+      return NextResponse.json({ error: 'ID de canción inválido' }, { status: 400 });
+    }
 
     const [access] = await sql`
       SELECT s.id
       FROM songs s
-      JOIN group_members gm ON gm.group_id = s.group_id
-      WHERE s.id = ${songId} AND gm.user_id = ${user.id}
+      JOIN group_members gm ON gm.group_id::text = s.group_id::text
+      WHERE s.id::text = ${songId}::text AND gm.user_id::text = ${user.id}::text
       LIMIT 1
     `;
     if (!access) {
@@ -28,14 +34,14 @@ export async function POST(
     const [existing] = await sql`
       SELECT 1
       FROM song_favorites
-      WHERE user_id = ${user.id} AND song_id = ${songId}
+      WHERE user_id::text = ${user.id}::text AND song_id::text = ${songId}::text
       LIMIT 1
     `;
 
     if (existing) {
       await sql`
         DELETE FROM song_favorites
-        WHERE user_id = ${user.id} AND song_id = ${songId}
+        WHERE user_id::text = ${user.id}::text AND song_id::text = ${songId}::text
       `;
       return NextResponse.json({ songId, isFavorite: false });
     }

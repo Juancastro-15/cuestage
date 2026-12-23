@@ -16,6 +16,69 @@ const createSongSchema = z.object({
   group_id: z.string().uuid().optional(),
 });
 
+type SongRow = Record<string, unknown> & {
+  id: string;
+  group_id?: string;
+  is_favorite?: boolean;
+  library_status?: string;
+  has_library_submission?: boolean;
+};
+
+async function attachSubmissionStatus(songs: SongRow[]): Promise<string[]> {
+  const defaultStatus = (list: SongRow[]) => {
+    for (const s of list) {
+      s.library_status = 'none';
+      s.has_library_submission = false;
+    }
+    return [];
+  };
+
+  if (songs.length === 0) {
+    return [];
+  }
+
+  const songIds = songs.map((s) => String(s.id)).filter(Boolean);
+  if (songIds.length === 0) {
+    return defaultStatus(songs);
+  }
+
+  try {
+    const rows = await sql`
+      SELECT source_song_id::text AS source_song_id, status, created_at
+      FROM global_song_submissions
+      WHERE source_song_id::text = ANY(${songIds}::text[])
+        AND status IN ('pending', 'approved')
+      ORDER BY created_at DESC
+    `;
+
+    const statusBySongId = new Map<string, string>();
+    for (const row of rows) {
+      const songId = row.source_song_id ? String(row.source_song_id) : '';
+      if (songId && !statusBySongId.has(songId)) {
+        statusBySongId.set(songId, String(row.status));
+      }
+    }
+
+    const submittedSongIds: string[] = [];
+    for (const s of songs) {
+      const status = statusBySongId.get(String(s.id));
+      if (status) {
+        s.library_status = status;
+        s.has_library_submission = true;
+        submittedSongIds.push(String(s.id));
+      } else {
+        s.library_status = 'none';
+        s.has_library_submission = false;
+      }
+    }
+
+    return submittedSongIds;
+  } catch (err) {
+    console.warn('GET /api/songs submissions lookup fallback:', err);
+    return defaultStatus(songs);
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const user = await getSessionUser();
@@ -35,58 +98,34 @@ export async function GET(request: NextRequest) {
         );
       }
 
-      const songs = q
+      const songs = (q
         ? await sql`
             SELECT
               s.*,
-              (sf.song_id IS NOT NULL) AS is_favorite,
-              COALESCE(sub.status, 'none') AS library_status,
-              (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
+              (sf.song_id IS NOT NULL) AS is_favorite
             FROM songs s
             LEFT JOIN song_favorites sf
-              ON sf.song_id = s.id AND sf.user_id = ${user.id}
-            LEFT JOIN LATERAL (
-              SELECT id, status
-              FROM global_song_submissions gss
-              WHERE gss.source_song_id = s.id
-                AND gss.group_id = s.group_id
-                AND gss.status IN ('pending', 'approved')
-              ORDER BY gss.created_at DESC
-              LIMIT 1
-            ) sub ON true
-            WHERE s.group_id = ${groupId}
+              ON sf.song_id::text = s.id::text AND sf.user_id::text = ${user.id}::text
+            WHERE s.group_id::text = ${groupId}::text
               AND (s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'})
             ORDER BY s.title ASC
           `
         : await sql`
             SELECT
               s.*,
-              (sf.song_id IS NOT NULL) AS is_favorite,
-              COALESCE(sub.status, 'none') AS library_status,
-              (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
+              (sf.song_id IS NOT NULL) AS is_favorite
             FROM songs s
             LEFT JOIN song_favorites sf
-              ON sf.song_id = s.id AND sf.user_id = ${user.id}
-            LEFT JOIN LATERAL (
-              SELECT id, status
-              FROM global_song_submissions gss
-              WHERE gss.source_song_id = s.id
-                AND gss.group_id = s.group_id
-                AND gss.status IN ('pending', 'approved')
-              ORDER BY gss.created_at DESC
-              LIMIT 1
-            ) sub ON true
-            WHERE s.group_id = ${groupId}
+              ON sf.song_id::text = s.id::text AND sf.user_id::text = ${user.id}::text
+            WHERE s.group_id::text = ${groupId}::text
             ORDER BY s.title ASC
-          `;
+          `) as SongRow[];
+
+      const submittedSongIds = await attachSubmissionStatus(songs);
 
       const favoriteSongIds = songs
         .filter((s) => Boolean(s.is_favorite))
-        .map((s) => s.id as string);
-
-      const submittedSongIds = songs
-        .filter((s) => Boolean(s.has_library_submission))
-        .map((s) => s.id as string);
+        .map((s) => String(s.id));
 
       return NextResponse.json({
         songs,
@@ -95,60 +134,36 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const songs = q
+    const songs = (q
       ? await sql`
           SELECT
             s.*,
-            (sf.song_id IS NOT NULL) AS is_favorite,
-            COALESCE(sub.status, 'none') AS library_status,
-            (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
+            (sf.song_id IS NOT NULL) AS is_favorite
           FROM songs s
           INNER JOIN group_members gm
-            ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
+            ON gm.group_id::text = s.group_id::text AND gm.user_id::text = ${user.id}::text
           LEFT JOIN song_favorites sf
-            ON sf.song_id = s.id AND sf.user_id = ${user.id}
-          LEFT JOIN LATERAL (
-            SELECT id, status
-            FROM global_song_submissions gss
-            WHERE gss.source_song_id = s.id
-              AND gss.group_id = s.group_id
-              AND gss.status IN ('pending', 'approved')
-            ORDER BY gss.created_at DESC
-            LIMIT 1
-          ) sub ON true
+            ON sf.song_id::text = s.id::text AND sf.user_id::text = ${user.id}::text
           WHERE s.title ILIKE ${'%' + q + '%'} OR COALESCE(s.artist, '') ILIKE ${'%' + q + '%'}
           ORDER BY s.title ASC
         `
       : await sql`
           SELECT
             s.*,
-            (sf.song_id IS NOT NULL) AS is_favorite,
-            COALESCE(sub.status, 'none') AS library_status,
-            (sub.id IS NOT NULL AND sub.status IN ('pending', 'approved')) AS has_library_submission
+            (sf.song_id IS NOT NULL) AS is_favorite
           FROM songs s
           INNER JOIN group_members gm
-            ON gm.group_id = s.group_id AND gm.user_id = ${user.id}
+            ON gm.group_id::text = s.group_id::text AND gm.user_id::text = ${user.id}::text
           LEFT JOIN song_favorites sf
-            ON sf.song_id = s.id AND sf.user_id = ${user.id}
-          LEFT JOIN LATERAL (
-            SELECT id, status
-            FROM global_song_submissions gss
-            WHERE gss.source_song_id = s.id
-              AND gss.group_id = s.group_id
-              AND gss.status IN ('pending', 'approved')
-            ORDER BY gss.created_at DESC
-            LIMIT 1
-          ) sub ON true
+            ON sf.song_id::text = s.id::text AND sf.user_id::text = ${user.id}::text
           ORDER BY s.title ASC
-        `;
+        `) as SongRow[];
+
+    const submittedSongIds = await attachSubmissionStatus(songs);
 
     const favoriteSongIds = songs
       .filter((s) => Boolean(s.is_favorite))
-      .map((s) => s.id as string);
-
-    const submittedSongIds = songs
-      .filter((s) => Boolean(s.has_library_submission))
-      .map((s) => s.id as string);
+      .map((s) => String(s.id));
 
     return NextResponse.json({
       songs,
@@ -179,19 +194,19 @@ export async function POST(request: NextRequest) {
     }
 
     const d = parsed.data;
-    let targetGroupId = d.group_id;
+    let targetGroupId: string | undefined = d.group_id;
 
     if (!targetGroupId) {
       const memberships = await sql`
         SELECT group_id, role
         FROM group_members
-        WHERE user_id = ${user.id}
+        WHERE user_id::text = ${user.id}::text
         ORDER BY joined_at ASC
       `;
       const allowed = memberships.find((m) =>
         hasGroupPermission(String(m.role) as never, 'add_edit_song')
       );
-      targetGroupId = allowed?.group_id;
+      targetGroupId = allowed?.group_id ? String(allowed.group_id) : undefined;
     }
 
     if (!targetGroupId) {
