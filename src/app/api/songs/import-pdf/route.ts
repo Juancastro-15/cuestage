@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { getSessionUser } from '@/lib/auth';
 import { parsePdfTextToChordPro } from '@/lib/pdf-chordpro';
 
 export const runtime = 'nodejs';
@@ -8,6 +9,11 @@ export const maxDuration = 30;
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export async function POST(req: NextRequest) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+  }
+
   let formData: FormData;
   try {
     formData = await req.formData();

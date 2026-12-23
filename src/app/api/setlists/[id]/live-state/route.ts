@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { getGroupMemberRole } from '@/lib/group-auth';
+import { hasGroupPermission } from '@/lib/group-permissions';
 
 const liveStateSchema = z.object({
   activeIndex: z.number().int().min(0).max(500).optional(),
@@ -19,7 +21,6 @@ export async function GET(
     }
 
     const { id } = await context.params;
-
     const rows = await sql`
       SELECT
         s.id,
@@ -32,20 +33,14 @@ export async function GET(
       LIMIT 1
     `;
 
-    if (!rows || rows.length === 0) {
+    const row = rows[0];
+    if (!row) {
       return NextResponse.json({ error: 'Setlist no encontrado' }, { status: 404 });
     }
 
-    const row = rows[0];
-
     if (row.group_id) {
-      const [membership] = await sql`
-        SELECT role
-        FROM group_members
-        WHERE group_id = ${row.group_id} AND user_id = ${user.id}
-        LIMIT 1
-      `;
-      if (!membership) {
+      const role = await getGroupMemberRole(String(row.group_id), user.id);
+      if (!role) {
         return NextResponse.json({ error: 'Sin acceso a este evento' }, { status: 403 });
       }
     }
@@ -79,7 +74,6 @@ export async function POST(
     const { id } = await context.params;
     const rawBody = await request.json().catch(() => null);
     const parsed = liveStateSchema.safeParse(rawBody);
-
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Datos inválidos', details: parsed.error.flatten() },
@@ -93,21 +87,15 @@ export async function POST(
       WHERE id = ${id}
       LIMIT 1
     `;
-
     if (!setlist) {
       return NextResponse.json({ error: 'Setlist no encontrado' }, { status: 404 });
     }
 
     if (setlist.group_id) {
-      const [membership] = await sql`
-        SELECT role
-        FROM group_members
-        WHERE group_id = ${setlist.group_id} AND user_id = ${user.id}
-        LIMIT 1
-      `;
-      if (!membership || membership.role !== 'director') {
+      const role = await getGroupMemberRole(String(setlist.group_id), user.id);
+      if (!role || !hasGroupPermission(role, 'edit_repertoire')) {
         return NextResponse.json(
-          { error: 'Solo el director del grupo puede cambiar el estado en vivo' },
+          { error: 'Sin permiso para cambiar el estado en vivo' },
           { status: 403 }
         );
       }
@@ -132,13 +120,7 @@ export async function POST(
     `;
 
     return NextResponse.json(
-      {
-        state: {
-          activeIndex,
-          liveKeyOverride,
-          updatedAt,
-        },
-      },
+      { state: { activeIndex, liveKeyOverride, updatedAt } },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {

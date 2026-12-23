@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { hasGroupPermission, normalizeGroupRole } from '@/lib/group-permissions';
 
 const patchMemberSchema = z.object({
   member_user_id: z.string().min(1),
-  role: z.enum(['director', 'musico']),
+  role: z.enum(['propietario', 'administrador', 'editor', 'programador', 'miembro']),
 });
 
 export async function GET(
@@ -19,10 +20,8 @@ export async function GET(
     }
 
     const { groupId } = await context.params;
-
     const [membership] = await sql`
-      SELECT role
-      FROM group_members
+      SELECT role FROM group_members
       WHERE group_id = ${groupId} AND user_id = ${user.id}
       LIMIT 1
     `;
@@ -64,26 +63,44 @@ export async function PATCH(
     }
 
     const { groupId } = await context.params;
-
     const [actor] = await sql`
-      SELECT role
-      FROM group_members
+      SELECT role FROM group_members
       WHERE group_id = ${groupId} AND user_id = ${user.id}
       LIMIT 1
     `;
-    if (!actor || actor.role !== 'director') {
-      return NextResponse.json(
-        { error: 'Solo un director puede cambiar roles' },
-        { status: 403 }
-      );
+    const actorRole = actor ? normalizeGroupRole(String(actor.role)) : null;
+    if (!actorRole || !hasGroupPermission(actorRole, 'assign_admin')) {
+      return NextResponse.json({ error: 'Sin permiso para cambiar roles' }, { status: 403 });
     }
 
     const body = await request.json().catch(() => null);
     const parsed = patchMemberSchema.safeParse(body);
     if (!parsed.success) {
+      return NextResponse.json({ error: 'Datos inválidos' }, { status: 400 });
+    }
+
+    const [currentTarget] = await sql`
+      SELECT role FROM group_members
+      WHERE group_id = ${groupId} AND user_id = ${parsed.data.member_user_id}
+      LIMIT 1
+    `;
+    if (!currentTarget) {
+      return NextResponse.json({ error: 'Miembro no encontrado' }, { status: 404 });
+    }
+
+    const targetRole = normalizeGroupRole(String(currentTarget.role));
+
+    if (targetRole === 'propietario' && actorRole !== 'propietario') {
       return NextResponse.json(
-        { error: 'Datos inválidos', details: parsed.error.flatten() },
-        { status: 400 }
+        { error: 'Solo el Propietario puede modificar el rol del Propietario' },
+        { status: 403 }
+      );
+    }
+
+    if (parsed.data.role === 'propietario' && actorRole !== 'propietario') {
+      return NextResponse.json(
+        { error: 'Solo el Propietario puede transferir ese rol' },
+        { status: 403 }
       );
     }
 
@@ -121,28 +138,36 @@ export async function DELETE(
     }
 
     const [actor] = await sql`
-      SELECT role
-      FROM group_members
+      SELECT role FROM group_members
       WHERE group_id = ${groupId} AND user_id = ${user.id}
       LIMIT 1
     `;
-    if (!actor || actor.role !== 'director') {
+    const actorRole = actor ? normalizeGroupRole(String(actor.role)) : null;
+    if (!actorRole || !hasGroupPermission(actorRole, 'remove_members')) {
+      return NextResponse.json({ error: 'Sin permiso para quitar miembros' }, { status: 403 });
+    }
+
+    const [target] = await sql`
+      SELECT role FROM group_members
+      WHERE group_id = ${groupId} AND user_id = ${memberUserId}
+      LIMIT 1
+    `;
+    if (!target) {
+      return NextResponse.json({ error: 'Miembro no encontrado' }, { status: 404 });
+    }
+    if (normalizeGroupRole(String(target.role)) === 'propietario') {
       return NextResponse.json(
-        { error: 'Solo un director puede quitar miembros' },
+        { error: 'No se puede quitar al Propietario del grupo' },
         { status: 403 }
       );
     }
 
-    const [deleted] = await sql`
+    await sql`
       DELETE FROM group_members
       WHERE group_id = ${groupId} AND user_id = ${memberUserId}
-      RETURNING user_id
     `;
-    if (!deleted) {
-      return NextResponse.json({ error: 'Miembro no encontrado' }, { status: 404 });
-    }
 
-    return NextResponse.json({ removedUserId: deleted.user_id });
+    return NextResponse.json({ removedUserId: memberUserId });
   } catch (error) {
     console.error('DELETE /api/groups/[groupId]/members:', error);
     return NextResponse.json({ error: 'Error al quitar miembro' }, { status: 500 });

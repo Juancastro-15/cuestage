@@ -9,6 +9,7 @@ import {
 } from '@/components/BlockAvailabilityModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { InviteMemberModal } from '@/components/InviteMemberModal';
 import { useAutoSync } from '@/hooks/useAutoSync';
 import { LibraryModal } from '@/components/LibraryModal';
 import { LibraryReviewQueue } from '@/components/LibraryReviewQueue';
@@ -17,11 +18,18 @@ import {
   type MemberProfileDetails,
 } from '@/components/MemberProfileCard';
 import { NewSongSplitButton } from '@/components/NewSongSplitButton';
+import { RolesPermissionsModal } from '@/components/RolesPermissionsModal';
 import { ScheduleCalendar } from '@/components/ScheduleCalendar';
 import { SettingsModal } from '@/components/SettingsModal';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
 import { type ResolvedTheme, useCueStageSettings } from '@/hooks/useCueStageSettings';
+import {
+  hasGroupPermission,
+  normalizeGroupRole,
+  ROLE_LABELS,
+  type GroupRole,
+} from '@/lib/group-permissions';
 import { transposeChordPro } from '@/lib/transpose';
 
 const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -58,10 +66,22 @@ function toLocalDateIso(date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-type UserRole = 'director' | 'musico';
+type UserRole = GroupRole | 'director' | 'musico';
 type AuthMode = 'login' | 'register';
 type NavSection = 'inicio' | 'calendario' | 'eventos' | 'canciones' | 'grupos';
 type EventStatus = 'programado' | 'en_vivo' | 'finalizado';
+type NotificationKind = 'invite' | 'event' | 'role' | 'info';
+
+interface AppNotification {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  createdAt: string;
+  read: boolean;
+  groupId?: string;
+  targetNav?: NavSection;
+}
 
 interface EventMeta {
   time: string;
@@ -140,6 +160,8 @@ interface SongRecord {
 
 const EVENT_META_STORAGE_KEY = 'cuestage:event_meta:v1';
 const FAVORITE_SONGS_KEY = 'cuestage:favorite_songs:v1';
+const NOTIFICATIONS_STORAGE_KEY = 'cuestage:notifications:v1';
+const SEEN_GROUPS_STORAGE_KEY = 'cuestage:seen_groups:v1';
 
 const DEFAULT_EVENT_META: EventMeta = {
   time: '08:00',
@@ -253,10 +275,15 @@ export default function CueStageHomePage() {
   const { settings, resolvedTheme, updateSetting, resetSettings } = useCueStageSettings();
   const palette = useMemo(() => getThemePalette(resolvedTheme), [resolvedTheme]);
 
-  const [activeNav, setActiveNav] = useState<NavSection>('eventos');
+  const [activeNav, setActiveNav] = useState<NavSection>('inicio');
   const [songsSubTab, setSongsSubTab] = useState<'repertorio' | 'pending'>('repertorio');
   const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+
+  // Notificaciones
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
+  const [inviteTestGroupName, setInviteTestGroupName] = useState<string>('');
 
   const [user, setUser] = useState<SessionUser | null>(null);
   const [isReviewer, setIsReviewer] = useState<boolean>(false);
@@ -268,10 +295,13 @@ export default function CueStageHomePage() {
   const [loginError, setLoginError] = useState<string>('');
   const [loggingIn, setLoggingIn] = useState<boolean>(false);
 
-  // Grupos, miembros y bloqueos en Neon
+  // Grupos, miembros, invitaciones, permisos y bloqueos en Neon
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [members, setMembers] = useState<GroupMemberItem[]>([]);
+  const [memberSearch, setMemberSearch] = useState<string>('');
+  const [inviteModalOpen, setInviteModalOpen] = useState<boolean>(false);
+  const [rolesModalOpen, setRolesModalOpen] = useState<boolean>(false);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('');
   const [availabilityBlocks, setAvailabilityBlocks] = useState<AvailabilityBlock[]>([]);
   const [blockModalOpen, setBlockModalOpen] = useState<boolean>(false);
@@ -287,6 +317,10 @@ export default function CueStageHomePage() {
   const [items, setItems] = useState<SetlistItemView[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [songs, setSongs] = useState<SongRecord[]>([]);
+
+  // Refs para evitar stale state al recargar o cambiar de grupo
+  const selectedGroupIdRef = useRef<string>('');
+  const selectedSetlistIdRef = useRef<string>('');
 
   // Biblioteca del grupo
   const [songSearch, setSongSearch] = useState<string>('');
@@ -350,6 +384,14 @@ export default function CueStageHomePage() {
   const syncRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
+    selectedGroupIdRef.current = selectedGroupId;
+  }, [selectedGroupId]);
+
+  useEffect(() => {
+    selectedSetlistIdRef.current = selectedSetlistId;
+  }, [selectedSetlistId]);
+
+  useEffect(() => {
     try {
       const raw = window.localStorage.getItem(EVENT_META_STORAGE_KEY);
       if (raw) {
@@ -378,6 +420,111 @@ export default function CueStageHomePage() {
       // Ignorar errores de lectura
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
+      if (raw) {
+        setNotifications(JSON.parse(raw) as AppNotification[]);
+      }
+    } catch {
+      // Ignorar errores de lectura
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(notifications));
+    } catch {
+      // Ignorar errores de escritura
+    }
+  }, [notifications]);
+
+  useEffect(() => {
+    if (!user || groups.length === 0) return;
+    try {
+      const rawSeen = window.localStorage.getItem(SEEN_GROUPS_STORAGE_KEY);
+      const seenIds: string[] = rawSeen ? (JSON.parse(rawSeen) as string[]) : [];
+      if (seenIds.length === 0) {
+        window.localStorage.setItem(
+          SEEN_GROUPS_STORAGE_KEY,
+          JSON.stringify(groups.map((g) => g.id))
+        );
+        return;
+      }
+      const newlyJoined = groups.filter((g) => !seenIds.includes(g.id));
+      if (newlyJoined.length > 0) {
+        setNotifications((prev) => {
+          const existingIds = new Set(prev.map((n) => n.id));
+          const added: AppNotification[] = newlyJoined
+            .filter((g) => !existingIds.has(`grp-${g.id}`))
+            .map((g) => ({
+              id: `grp-${g.id}`,
+              kind: 'invite',
+              title: `Fuiste invitado a ${g.name}`,
+              body: `Ahora formas parte del grupo como ${ROLE_LABELS[normalizeGroupRole(g.my_role)]}.`,
+              createdAt: new Date().toISOString(),
+              read: false,
+              groupId: g.id,
+              targetNav: 'grupos',
+            }));
+          return added.length ? [...added, ...prev] : prev;
+        });
+        window.localStorage.setItem(
+          SEEN_GROUPS_STORAGE_KEY,
+          JSON.stringify(Array.from(new Set([...seenIds, ...groups.map((g) => g.id)])))
+        );
+      }
+    } catch {
+      // Ignorar errores de storage
+    }
+  }, [user, groups]);
+
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  function markNotificationRead(id: string) {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  }
+
+  function markAllNotificationsRead() {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  }
+
+  function pushMockInviteNotification(groupName: string) {
+    const clean = groupName.trim() || 'Coro Principal';
+    const item: AppNotification = {
+      id: `inv-${Date.now()}`,
+      kind: 'invite',
+      title: `Fuiste invitado a ${clean}`,
+      body: 'Te enviaron una invitación para unirte al equipo. Revisa el código en Grupos.',
+      createdAt: new Date().toISOString(),
+      read: false,
+      targetNav: 'grupos',
+    };
+    setNotifications((prev) => [item, ...prev]);
+    setInviteTestGroupName('');
+  }
+
+  const weekStripDays = useMemo(() => {
+    const base = new Date();
+    const formatterDay = new Intl.DateTimeFormat('es-CO', { weekday: 'short' });
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(base);
+      d.setDate(base.getDate() + i);
+      const iso = toLocalDateIso(d);
+      const hasEvent = setlists.some((sl) => sl.event_date?.slice(0, 10) === iso);
+      return {
+        iso,
+        label: formatterDay.format(d).replace('.', '').slice(0, 3),
+        dayNum: d.getDate(),
+        isToday: i === 0,
+        hasEvent,
+      };
+    });
+  }, [setlists]);
 
   async function toggleFavoriteSong(songId: string) {
     const previous = favoriteSongIds;
@@ -505,15 +652,37 @@ export default function CueStageHomePage() {
     }));
   }
 
-  const effectiveRole: UserRole = activeGroup?.my_role ?? user?.role ?? 'musico';
-  const isDirector = effectiveRole === 'director';
+  const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
+  const canInviteMembers = hasGroupPermission(effectiveRole, 'invite_members');
+  const canAssignAdmin = hasGroupPermission(effectiveRole, 'assign_admin');
+  const canRemoveMembers = hasGroupPermission(effectiveRole, 'remove_members');
+  const canManageGroup = canInviteMembers || canAssignAdmin || canRemoveMembers;
+  const canManageEvents = hasGroupPermission(effectiveRole, 'edit_repertoire');
+  const canManageSongs = hasGroupPermission(effectiveRole, 'add_edit_song');
+
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter((m) => {
+      const roleLabel = ROLE_LABELS[normalizeGroupRole(m.role)].toLowerCase();
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q) ||
+        (m.username ?? '').toLowerCase().includes(q) ||
+        roleLabel.includes(q)
+      );
+    });
+  }, [members, memberSearch]);
 
   const isAnyEditorOpen =
     editingEvent ||
     Boolean(editingItemId) ||
     showNewSongForm ||
     settingsOpen ||
-    blockModalOpen;
+    blockModalOpen ||
+    inviteModalOpen ||
+    rolesModalOpen ||
+    notificationsOpen;
 
   useAutoSync({
     enabled: Boolean(user && selectedGroupId && !stageMode && !isAnyEditorOpen),
@@ -522,7 +691,7 @@ export default function CueStageHomePage() {
   });
 
   async function publishLiveStageState(nextIndex: number, nextKeyOverride: string | null) {
-    if (!isDirector || !selectedSetlistId) return;
+    if (!canManageEvents || !selectedSetlistId) return;
     try {
       await fetch(`/api/setlists/${encodeURIComponent(selectedSetlistId)}/live-state`, {
         method: 'POST',
@@ -539,7 +708,7 @@ export default function CueStageHomePage() {
   }
 
   useEffect(() => {
-    if (!stageMode || !selectedSetlistId || !followDirector || isDirector) return;
+    if (!stageMode || !selectedSetlistId || !followDirector || canManageEvents) return;
 
     let cancelled = false;
 
@@ -574,7 +743,7 @@ export default function CueStageHomePage() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [stageMode, selectedSetlistId, followDirector, isDirector, lastSyncedAt, items.length]);
+  }, [stageMode, selectedSetlistId, followDirector, canManageEvents, lastSyncedAt, items.length]);
 
   const usedSongIdsInActiveEvent = useMemo(
     () => new Set(items.map((it) => it.song_id)),
@@ -762,7 +931,7 @@ export default function CueStageHomePage() {
           : list[0]?.id || '';
 
       if (targetId) {
-        const baselineId = currentSelectedSetlistId ?? selectedSetlistId;
+        const baselineId = currentSelectedSetlistId ?? selectedSetlistIdRef.current;
         await loadSetlistDetail(targetId, targetId === baselineId);
       } else {
         setSelectedSetlistId('');
@@ -778,17 +947,20 @@ export default function CueStageHomePage() {
     const list: GroupSummary[] = data.groups ?? [];
     setGroups(list);
 
+    const prevGroupId = selectedGroupIdRef.current;
     const nextGroupId =
       preferredGroupId && list.some((g) => g.id === preferredGroupId)
         ? preferredGroupId
-        : selectedGroupId && list.some((g) => g.id === selectedGroupId)
-          ? selectedGroupId
+        : prevGroupId && list.some((g) => g.id === prevGroupId)
+          ? prevGroupId
           : list[0]?.id || '';
 
     setSelectedGroupId(nextGroupId);
     if (nextGroupId) {
+      const prevSetlistId =
+        nextGroupId === prevGroupId ? selectedSetlistIdRef.current : undefined;
       await Promise.all([
-        loadGroupContent(nextGroupId, preferredSetlistId, selectedSetlistId || undefined),
+        loadGroupContent(nextGroupId, preferredSetlistId, prevSetlistId),
         loadGroupMembers(nextGroupId),
         loadAvailabilityBlocks(nextGroupId),
       ]);
@@ -803,16 +975,18 @@ export default function CueStageHomePage() {
   }
 
   async function handleSelectGroup(groupId: string) {
+    setOpenSongMenuId(null);
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
     setLastSyncedAt(0);
     setGroupFeedback('');
+    setMemberSearch('');
     setEventSubView('overview');
     setEditingEvent(false);
     setEditingItemId(null);
     await Promise.all([
-      loadGroupContent(groupId),
+      loadGroupContent(groupId, undefined, ''),
       loadGroupMembers(groupId),
       loadAvailabilityBlocks(groupId),
     ]);
@@ -953,7 +1127,11 @@ export default function CueStageHomePage() {
     setStageMode(false);
     setStageForceDark(false);
     setSettingsOpen(false);
+    setNotificationsOpen(false);
     setBlockModalOpen(false);
+    setInviteModalOpen(false);
+    setRolesModalOpen(false);
+    setMemberSearch('');
     setGroups([]);
     setSelectedGroupId('');
     setMembers([]);
@@ -985,13 +1163,13 @@ export default function CueStageHomePage() {
     }
 
     setNewGroupName('');
-    setGroupFeedback(`Grupo "${data.group.name}" creado como Director`);
+    setGroupFeedback(`Grupo "${data.group.name}" creado como Propietario`);
     await loadGroupsAndInit(data.group.id);
   }
 
   async function handleRenameGroup(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedGroupId || !renameGroupName.trim() || !isDirector) return;
+    if (!selectedGroupId || !renameGroupName.trim() || !canManageGroup) return;
     setGroupFeedback('');
 
     const res = await fetch(`/api/groups/${selectedGroupId}`, {
@@ -1010,7 +1188,7 @@ export default function CueStageHomePage() {
   }
 
   async function handleRotateInviteCode() {
-    if (!selectedGroupId || !isDirector) return;
+    if (!selectedGroupId || !canManageGroup) return;
     setGroupFeedback('');
 
     const res = await fetch(`/api/groups/${selectedGroupId}`, {
@@ -1045,12 +1223,12 @@ export default function CueStageHomePage() {
     }
 
     setJoinCodeInput('');
-    setGroupFeedback(`Te uniste a "${data.group.name}" como Músico`);
+    setGroupFeedback(`Te uniste a "${data.group.name}" como Miembro`);
     await loadGroupsAndInit(data.group.id);
   }
 
-  async function handleChangeMemberRole(memberUserId: string, nextRole: UserRole) {
-    if (!selectedGroupId) return;
+  async function handleChangeMemberRole(memberUserId: string, nextRole: GroupRole) {
+    if (!selectedGroupId || !canAssignAdmin) return;
     setGroupFeedback('');
 
     const res = await fetch(`/api/groups/${selectedGroupId}/members`, {
@@ -1064,12 +1242,12 @@ export default function CueStageHomePage() {
       return;
     }
 
-    setGroupFeedback('Rol actualizado en el grupo');
+    setGroupFeedback(`Rol actualizado a ${ROLE_LABELS[nextRole]}`);
     await Promise.all([loadGroupMembers(selectedGroupId), loadGroupsAndInit(selectedGroupId)]);
   }
 
   async function handleRemoveMember(memberUserId: string, memberName: string) {
-    if (!selectedGroupId || !isDirector) return;
+    if (!selectedGroupId || !canRemoveMembers) return;
     if (!window.confirm(`¿Quitar a ${memberName} del grupo?`)) return;
     setGroupFeedback('');
 
@@ -1098,6 +1276,17 @@ export default function CueStageHomePage() {
     [members, selectedMemberId]
   );
 
+  const memberBlocks = useMemo(
+    () =>
+      selectedMember
+        ? availabilityBlocks.filter((b) => {
+            const blockWithSnake = b as AvailabilityBlock & { user_id?: string };
+            return (b.userId ?? blockWithSnake.user_id) === selectedMember.user_id;
+          })
+        : [],
+    [availabilityBlocks, selectedMember]
+  );
+
   const displayedChordPro = useMemo(() => {
     if (!activeItem) return '';
     if (!liveKeyOverride || liveKeyOverride === activeItem.effective_key) {
@@ -1114,7 +1303,7 @@ export default function CueStageHomePage() {
 
   async function handleCreateEvent(e: React.FormEvent) {
     e.preventDefault();
-    if (!newSetlistName.trim() || !isDirector || !selectedGroupId) return;
+    if (!newSetlistName.trim() || !canManageEvents || !selectedGroupId) return;
 
     const res = await fetch('/api/setlists', {
       method: 'POST',
@@ -1158,7 +1347,7 @@ export default function CueStageHomePage() {
 
   async function handleSaveEventEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeEvent || !isDirector || !editEventName.trim()) return;
+    if (!activeEvent || !canManageEvents || !editEventName.trim()) return;
 
     const res = await fetch(`/api/setlists/${activeEvent.id}`, {
       method: 'PATCH',
@@ -1185,7 +1374,7 @@ export default function CueStageHomePage() {
   }
 
   async function handleDuplicateEvent(ev: SetlistSummary) {
-    if (!isDirector || !selectedGroupId) return;
+    if (!canManageEvents || !selectedGroupId) return;
 
     const detailRes = await fetch(`/api/setlists/${ev.id}`, { cache: 'no-store' });
     const detail = detailRes.ok ? await detailRes.json() : { items: [] };
@@ -1232,7 +1421,7 @@ export default function CueStageHomePage() {
   }
 
   async function handleDeleteEvent(eventId: string) {
-    if (!isDirector || !selectedGroupId) return;
+    if (!canManageEvents || !selectedGroupId) return;
     if (!window.confirm('¿Eliminar este evento y su setlist? Esta acción no se puede deshacer.')) return;
 
     const res = await fetch(`/api/setlists/${eventId}`, { method: 'DELETE' });
@@ -1254,7 +1443,7 @@ export default function CueStageHomePage() {
 
   async function handleAddSongToSetlist(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedSetlistId || !songToAddId || !isDirector) return;
+    if (!selectedSetlistId || !songToAddId || !canManageEvents) return;
 
     const res = await fetch(`/api/setlists/${selectedSetlistId}`, {
       method: 'POST',
@@ -1267,37 +1456,48 @@ export default function CueStageHomePage() {
       }),
     });
 
-    if (res.ok) {
-      setTargetKeyInput('');
-      setBpmOverrideInput('');
-      setCuesInput('');
-      setStatusMessage('Canción agregada al setlist del evento');
-      await Promise.all([
-        loadSetlistDetail(selectedSetlistId),
-        loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
-      ]);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudo agregar la canción al setlist');
+      return;
     }
+
+    setTargetKeyInput('');
+    setBpmOverrideInput('');
+    setCuesInput('');
+    setStatusMessage('Canción agregada al setlist del evento');
+    await Promise.all([
+      loadSetlistDetail(selectedSetlistId),
+      loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
+    ]);
   }
 
   async function handleRemoveItemFromEvent(itemId: string) {
-    if (!isDirector || !selectedSetlistId) return;
+    if (!canManageEvents || !selectedSetlistId) return;
     const res = await fetch(
       `/api/setlists/${selectedSetlistId}?itemId=${encodeURIComponent(itemId)}`,
       { method: 'DELETE' }
     );
-    if (res.ok) {
-      setStatusMessage('Canción quitada del evento');
-      await Promise.all([
-        loadSetlistDetail(selectedSetlistId),
-        loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
-      ]);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudo quitar la canción del evento');
+      return;
     }
+
+    setStatusMessage('Canción quitada del evento');
+    await Promise.all([
+      loadSetlistDetail(selectedSetlistId),
+      loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
+    ]);
   }
 
   async function handleReorderItem(index: number, direction: -1 | 1) {
-    if (!isDirector || !selectedSetlistId) return;
+    if (!canManageEvents || !selectedSetlistId) return;
     const target = index + direction;
     if (target < 0 || target >= items.length) return;
+
+    const previousItems = items;
+    const previousIndex = selectedIndex;
 
     const reordered = [...items];
     const [moved] = reordered.splice(index, 1);
@@ -1306,11 +1506,18 @@ export default function CueStageHomePage() {
     setItems(mapped);
     setSelectedIndex(target);
 
-    await fetch(`/api/setlists/${selectedSetlistId}`, {
+    const res = await fetch(`/api/setlists/${selectedSetlistId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ordered_item_ids: mapped.map((it) => it.item_id) }),
     });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setItems(previousItems);
+      setSelectedIndex(previousIndex);
+      setStatusMessage(err.error || 'No se pudo reordenar el setlist');
+    }
   }
 
   function startEditingItem(item: SetlistItemView) {
@@ -1321,7 +1528,7 @@ export default function CueStageHomePage() {
   }
 
   async function handleSaveItemEdit(itemId: string) {
-    if (!isDirector || !selectedSetlistId) return;
+    if (!canManageEvents || !selectedSetlistId) return;
     const res = await fetch(
       `/api/setlists/${selectedSetlistId}?itemId=${encodeURIComponent(itemId)}`,
       {
@@ -1334,11 +1541,15 @@ export default function CueStageHomePage() {
         }),
       }
     );
-    if (res.ok) {
-      setEditingItemId(null);
-      setStatusMessage('Ajustes de la canción actualizados');
-      await loadSetlistDetail(selectedSetlistId);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudieron guardar los ajustes de la canción');
+      return;
     }
+
+    setEditingItemId(null);
+    setStatusMessage('Ajustes de la canción actualizados');
+    await loadSetlistDetail(selectedSetlistId);
   }
 
   function startEditingSong(song: SongRecord) {
@@ -1442,7 +1653,7 @@ export default function CueStageHomePage() {
 
   async function handleSubmitSongForm(e: React.FormEvent) {
     e.preventDefault();
-    if (!newTitle.trim() || !newChordPro.trim() || !isDirector || !selectedGroupId) return;
+    if (!newTitle.trim() || !newChordPro.trim() || !canManageSongs || !selectedGroupId) return;
 
     if (editingSongId) {
       const res = await fetch(`/api/songs/${editingSongId}`, {
@@ -1489,7 +1700,7 @@ export default function CueStageHomePage() {
   }
 
   async function handleDeleteSong(songId: string, title: string) {
-    if (!isDirector || !selectedGroupId) return;
+    if (!hasGroupPermission(effectiveRole, 'delete_song') || !selectedGroupId) return;
     if (!window.confirm(`¿Eliminar "${title}" del repertorio del grupo?`)) return;
 
     const res = await fetch(`/api/songs/${songId}`, { method: 'DELETE' });
@@ -1547,7 +1758,7 @@ export default function CueStageHomePage() {
           </h1>
           <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
             {isRegister
-              ? 'Al registrarte obtendrás tu propio grupo como Director y podrás unirte a otros grupos.'
+              ? 'Al registrarte obtendrás tu propio grupo como Propietario y podrás unirte a otros grupos.'
               : 'Entra con tu correo y contraseña para gestionar eventos y setlists.'}
           </p>
 
@@ -1729,7 +1940,7 @@ export default function CueStageHomePage() {
           <div>
             <div style={{ fontSize: '12px', color: isStageDark ? '#facc15' : '#b45309', fontWeight: 800, letterSpacing: '0.1em' }}>
               CUESTAGE · STAGE MODE · {activeEvent ? `${activeEvent.name.toUpperCase()} · ` : ''}
-              {effectiveRole.toUpperCase()}
+              {ROLE_LABELS[effectiveRole].toUpperCase()}
             </div>
             <h1 style={{ margin: '4px 0 0', fontSize: '32px', fontWeight: 800 }}>
               {activeItem ? `${activeItem.position}. ${activeItem.title}` : 'Sin canción seleccionada'}
@@ -1749,7 +1960,7 @@ export default function CueStageHomePage() {
                 borderRadius: '10px',
               }}
             >
-              {isDirector ? (
+              {canManageEvents ? (
                 <>
                   <button
                     type="button"
@@ -1856,7 +2067,7 @@ export default function CueStageHomePage() {
               )}
             </div>
 
-            {!isDirector && (
+            {!canManageEvents && (
               <button
                 type="button"
                 onClick={() => setFollowDirector((v) => !v)}
@@ -2034,7 +2245,7 @@ export default function CueStageHomePage() {
               const nextIdx = Math.max(0, selectedIndex - 1);
               setLiveKeyOverride(null);
               setSelectedIndex(nextIdx);
-              if (isDirector) void publishLiveStageState(nextIdx, null);
+              if (canManageEvents) void publishLiveStageState(nextIdx, null);
             }}
             style={{
               padding: '14px 24px',
@@ -2062,7 +2273,7 @@ export default function CueStageHomePage() {
               const nextIdx = Math.min(items.length - 1, selectedIndex + 1);
               setLiveKeyOverride(null);
               setSelectedIndex(nextIdx);
-              if (isDirector) void publishLiveStageState(nextIdx, null);
+              if (canManageEvents) void publishLiveStageState(nextIdx, null);
             }}
             style={{
               backgroundColor: '#16a34a',
@@ -2193,7 +2404,7 @@ export default function CueStageHomePage() {
               userEmail={user.email}
               userName={user.name}
               groupName={activeGroup?.name ?? null}
-              roleLabel={isDirector ? 'Director' : 'Músico'}
+              roleLabel={ROLE_LABELS[effectiveRole]}
               onUpdate={updateSetting}
               onReset={resetSettings}
               onLogout={handleLogout}
@@ -2205,7 +2416,7 @@ export default function CueStageHomePage() {
           <div style={{ padding: '0 6px' }}>
             <div style={{ fontSize: '13px', fontWeight: 700 }}>{user.name}</div>
             <div style={{ fontSize: '11px', color: palette.textSecondary }}>
-              {isDirector ? 'Director' : 'Músico'}
+              {ROLE_LABELS[effectiveRole]}
             </div>
           </div>
           {isReviewer && <AdminUsersModal theme={resolvedTheme} />}
@@ -2266,7 +2477,7 @@ export default function CueStageHomePage() {
                 >
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name} ({g.my_role === 'director' ? 'Director' : 'Músico'})
+                      {g.name} ({ROLE_LABELS[normalizeGroupRole(g.my_role)]})
                     </option>
                   ))}
                 </select>
@@ -2296,7 +2507,158 @@ export default function CueStageHomePage() {
                 </span>
               )}
 
-              {isDirector && (
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  aria-label="Notificaciones"
+                  onClick={() => setNotificationsOpen((v) => !v)}
+                  style={{
+                    position: 'relative',
+                    width: '38px',
+                    height: '38px',
+                    borderRadius: '999px',
+                    border: `1px solid ${palette.secondaryBtnBorder}`,
+                    backgroundColor: palette.secondaryBtnBg,
+                    color: palette.textPrimary,
+                    display: 'grid',
+                    placeItems: 'center',
+                    cursor: 'pointer',
+                    fontSize: '16px',
+                  }}
+                >
+                  🔔
+                  {unreadNotificationsCount > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '6px',
+                        right: '7px',
+                        width: '9px',
+                        height: '9px',
+                        borderRadius: '999px',
+                        backgroundColor: '#ef4444',
+                      }}
+                    />
+                  )}
+                </button>
+
+                {notificationsOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Centro de notificaciones"
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      top: '46px',
+                      width: '340px',
+                      maxWidth: '90vw',
+                      ...palette.cardStyle,
+                      padding: '14px',
+                      zIndex: 80,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <strong style={{ fontSize: '14px' }}>
+                        Notificaciones {unreadNotificationsCount > 0 ? `(${unreadNotificationsCount})` : ''}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={markAllNotificationsRead}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: palette.linkColor,
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Marcar leídas
+                      </button>
+                    </div>
+
+                    {notifications.length === 0 ? (
+                      <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                        No tienes notificaciones por ahora.
+                      </p>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '280px', overflowY: 'auto' }}>
+                        {notifications.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={async () => {
+                              markNotificationRead(n.id);
+                              setNotificationsOpen(false);
+                              if (n.groupId && n.groupId !== selectedGroupId) {
+                                await handleSelectGroup(n.groupId);
+                              }
+                              if (n.targetNav) {
+                                setActiveNav(n.targetNav);
+                              }
+                            }}
+                            style={{
+                              textAlign: 'left',
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              border: `1px solid ${n.read ? palette.borderColor : '#2563eb'}`,
+                              backgroundColor: n.read ? palette.subtleSurface : palette.activeSetlistBg,
+                              color: palette.textPrimary,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ fontSize: '13px', fontWeight: 800 }}>
+                              {n.kind === 'invite' ? '✉️ ' : '• '}
+                              {n.title}
+                            </div>
+                            <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
+                              {n.body}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div
+                      style={{
+                        borderTop: `1px solid ${palette.borderColor}`,
+                        paddingTop: '10px',
+                        display: 'flex',
+                        gap: '6px',
+                      }}
+                    >
+                      <input
+                        placeholder="Simular invitación a grupo..."
+                        value={inviteTestGroupName}
+                        onChange={(e) => setInviteTestGroupName(e.target.value)}
+                        style={{ ...palette.inputStyle, padding: '7px 10px', fontSize: '12px' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => pushMockInviteNotification(inviteTestGroupName)}
+                        style={{
+                          backgroundColor: palette.primaryCtaBg,
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: '8px',
+                          padding: '0 10px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Probar
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {canManageSongs && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2341,60 +2703,285 @@ export default function CueStageHomePage() {
 
           {/* SECCIÓN: INICIO */}
           {activeNav === 'inicio' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '18px' }}>
-              <section style={{ ...palette.cardStyle, padding: '24px', gridColumn: 'span 2' }}>
-                <h2 style={{ margin: '0 0 8px', fontSize: '20px', fontWeight: 800 }}>
-                  Próximo evento: {activeEvent ? activeEvent.name : 'Sin eventos'}
-                </h2>
-                <p style={{ margin: '0 0 18px', color: palette.textSecondary, fontSize: '14px' }}>
-                  {activeEvent
-                    ? `${activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'} · ${activeEventMeta.time} · ${activeEventMeta.location} · ${items.length} canciones en el setlist`
-                    : 'Crea un evento en la pestaña Eventos para organizar su setlist, recordatorios y ensayos.'}
-                </p>
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={openStageMode}
-                    style={{
-                      backgroundColor: palette.primaryCtaBg,
-                      color: '#ffffff',
-                      border: 'none',
-                      padding: '11px 18px',
-                      borderRadius: '10px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Iniciar evento
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveNav('eventos');
-                      setEventSubView('setlist');
-                    }}
-                    style={{
-                      backgroundColor: palette.subtleSurface,
-                      color: palette.textPrimary,
-                      border: `1px solid ${palette.borderColor}`,
-                      padding: '11px 18px',
-                      borderRadius: '10px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Ver setlist →
-                  </button>
-                </div>
-              </section>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1.85fr) minmax(280px, 1fr)',
+                gap: '18px',
+                alignItems: 'start',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                <section
+                  style={{
+                    ...palette.cardStyle,
+                    padding: '32px 24px',
+                    minHeight: '320px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    gap: '12px',
+                  }}
+                >
+                  {activeEvent ? (
+                    <>
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          padding: '4px 12px',
+                          borderRadius: '999px',
+                          backgroundColor: palette.pillBg,
+                          color: palette.pillText,
+                        }}
+                      >
+                        PRÓXIMO EVENTO
+                      </span>
+                      <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800 }}>{activeEvent.name}</h2>
+                      <p style={{ margin: 0, color: palette.textSecondary, fontSize: '14px' }}>
+                        {activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'} · {activeEventMeta.time} · {activeEventMeta.location} · {items.length} canciones
+                      </p>
+                      <div style={{ display: 'flex', gap: '10px', marginTop: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button
+                          type="button"
+                          onClick={openStageMode}
+                          style={{
+                            backgroundColor: palette.primaryCtaBg,
+                            color: '#ffffff',
+                            border: 'none',
+                            padding: '11px 20px',
+                            borderRadius: '10px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Iniciar evento
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveNav('eventos');
+                            setEventSubView('setlist');
+                          }}
+                          style={{
+                            backgroundColor: palette.subtleSurface,
+                            color: palette.textPrimary,
+                            border: `1px solid ${palette.borderColor}`,
+                            padding: '11px 18px',
+                            borderRadius: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Ver setlist →
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 800 }}>Planifica tu primer evento</h2>
+                      <p style={{ margin: 0, maxWidth: '420px', color: palette.textSecondary, fontSize: '14px' }}>
+                        Arma el setlist con canciones y momentos, y luego invita a los participantes de tu equipo.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEventSubView('overview');
+                          setActiveNav('eventos');
+                        }}
+                        style={{
+                          marginTop: '6px',
+                          backgroundColor: palette.primaryCtaBg,
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '11px 20px',
+                          borderRadius: '10px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Nuevo evento
+                      </button>
+                    </>
+                  )}
+                </section>
 
-              <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div style={{ fontSize: '12px', fontWeight: 800, color: palette.textSecondary }}>RESUMEN DEL GRUPO</div>
-                <div style={{ fontSize: '28px', fontWeight: 800 }}>{songs.length} canciones</div>
-                <div style={{ fontSize: '13px', color: palette.textSecondary }}>
-                  {setlists.length} eventos · {members.length} miembros
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>Empezar</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEventSubView('overview');
+                        setActiveNav('eventos');
+                      }}
+                      style={{ ...palette.cardStyle, padding: '16px', textAlign: 'left', cursor: 'pointer' }}
+                    >
+                      <div style={{ fontWeight: 800, fontSize: '14px' }}>Nuevo evento</div>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '4px' }}>
+                        Organiza fecha, lugar y setlist
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetSongForm();
+                        setSongsSubTab('repertorio');
+                        setActiveNav('canciones');
+                        setShowNewSongForm(true);
+                      }}
+                      style={{ ...palette.cardStyle, padding: '16px', textAlign: 'left', cursor: 'pointer' }}
+                    >
+                      <div style={{ fontWeight: 800, fontSize: '14px' }}>Añadir canciones</div>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '4px' }}>
+                        Escribe o importa ChordPro / PDF
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveNav('grupos');
+                        if (canInviteMembers) setInviteModalOpen(true);
+                      }}
+                      style={{ ...palette.cardStyle, padding: '16px', textAlign: 'left', cursor: 'pointer' }}
+                    >
+                      <div style={{ fontWeight: 800, fontSize: '14px' }}>Invitar miembros</div>
+                      <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '4px' }}>
+                        Comparte el código de tu equipo
+                      </div>
+                    </button>
+                  </div>
                 </div>
-              </section>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('grupos')}
+                  style={{ ...palette.cardStyle, padding: '18px', textAlign: 'left', cursor: 'pointer' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, padding: '3px 9px', borderRadius: '999px', backgroundColor: palette.subtleSurface, color: palette.textSecondary }}>
+                      Equipo actual
+                    </span>
+                    <span style={{ color: palette.textSecondary }}>›</span>
+                  </div>
+                  <div style={{ fontSize: '18px', fontWeight: 800 }}>{activeGroup?.name ?? 'Sin grupo'}</div>
+                  <div style={{ fontSize: '13px', color: palette.textSecondary, marginTop: '2px' }}>
+                    {members.length} miembros
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', marginTop: '12px', alignItems: 'center' }}>
+                    {members.slice(0, 3).map((m) => (
+                      <span
+                        key={m.user_id}
+                        className="mono"
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '999px',
+                          backgroundColor: palette.pillBg,
+                          color: palette.pillText,
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          display: 'grid',
+                          placeItems: 'center',
+                        }}
+                      >
+                        {m.name.slice(0, 2).toUpperCase()}
+                      </span>
+                    ))}
+                    {members.length > 3 && (
+                      <span style={{ fontSize: '12px', color: palette.textSecondary, fontWeight: 700 }}>
+                        +{members.length - 3}
+                      </span>
+                    )}
+                  </div>
+                </button>
+
+                <section style={{ ...palette.cardStyle, padding: '18px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <strong style={{ fontSize: '15px' }}>
+                      {new Intl.DateTimeFormat('es-CO', { month: 'short', day: 'numeric' }).format(new Date())}
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => setActiveNav('calendario')}
+                      style={{ border: 'none', background: 'transparent', color: palette.textSecondary, fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Horario ›
+                    </button>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '4px', textAlign: 'center' }}>
+                    {weekStripDays.map((d) => (
+                      <button
+                        key={d.iso}
+                        type="button"
+                        onClick={() => setActiveNav('calendario')}
+                        style={{
+                          border: 'none',
+                          borderRadius: '10px',
+                          padding: '6px 2px',
+                          cursor: 'pointer',
+                          backgroundColor: d.isToday ? palette.primaryCtaBg : 'transparent',
+                          color: d.isToday ? '#ffffff' : palette.textPrimary,
+                        }}
+                      >
+                        <div style={{ fontSize: '11px', opacity: 0.75 }}>{d.label}</div>
+                        <div style={{ fontSize: '13px', fontWeight: 800 }}>{d.dayNum}</div>
+                        {d.hasEvent && (
+                          <div
+                            style={{
+                              width: '5px',
+                              height: '5px',
+                              borderRadius: '999px',
+                              margin: '2px auto 0',
+                              backgroundColor: d.isToday ? '#ffffff' : '#2563eb',
+                            }}
+                          />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyFavorites(true);
+                    setActiveNav('canciones');
+                  }}
+                  style={{ ...palette.cardStyle, padding: '18px', textAlign: 'left', cursor: 'pointer' }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, color: palette.textSecondary }}>
+                      Canciones guardadas
+                    </span>
+                    <span>♡</span>
+                  </div>
+                  <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px' }}>
+                    {favoriteSongIds.length}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setNotificationsOpen(true)}
+                  style={{ ...palette.cardStyle, padding: '18px', textAlign: 'center', cursor: 'pointer' }}
+                >
+                  <div style={{ fontSize: '14px', fontWeight: 800 }}>
+                    {unreadNotificationsCount > 0
+                      ? `${unreadNotificationsCount} notificación(es) sin leer`
+                      : 'Sin notificaciones pendientes'}
+                  </div>
+                  <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '4px' }}>
+                    Invitaciones a grupos y avisos del equipo aparecen aquí
+                  </div>
+                </button>
+              </div>
             </div>
           )}
 
@@ -2402,7 +2989,7 @@ export default function CueStageHomePage() {
           {activeNav === 'calendario' && (
             <ScheduleCalendar
               theme={resolvedTheme}
-              isDirector={isDirector}
+              isDirector={canManageEvents}
               blocks={availabilityBlocks}
               events={setlists.map((sl) => {
                 const meta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[sl.id] ?? {}) };
@@ -2488,7 +3075,7 @@ export default function CueStageHomePage() {
                             </div>
                           </button>
 
-                          {isDirector && (
+                          {canManageEvents && (
                             <div style={{ display: 'flex', gap: '6px' }}>
                               <button
                                 type="button"
@@ -2530,7 +3117,7 @@ export default function CueStageHomePage() {
                   )}
                 </div>
 
-                {isDirector && selectedGroupId && (
+                {canManageEvents && selectedGroupId && (
                   <form
                     onSubmit={handleCreateEvent}
                     style={{
@@ -2623,7 +3210,7 @@ export default function CueStageHomePage() {
                             <option value="finalizado">Finalizado</option>
                           </select>
 
-                          {isDirector && (
+                          {canManageEvents && (
                             <button
                               type="button"
                               onClick={() => (editingEvent ? setEditingEvent(false) : startEditingActiveEvent())}
@@ -2694,7 +3281,7 @@ export default function CueStageHomePage() {
                       </div>
                     </section>
 
-                    {editingEvent && isDirector && (
+                    {editingEvent && canManageEvents && (
                       <form
                         onSubmit={handleSaveEventEdit}
                         style={{
@@ -2818,7 +3405,7 @@ export default function CueStageHomePage() {
                                         {item.effective_bpm} BPM
                                       </span>
                                     )}
-                                    {isDirector && (
+                                    {canManageEvents && (
                                       <>
                                         <button
                                           type="button"
@@ -2854,7 +3441,7 @@ export default function CueStageHomePage() {
                             </div>
                           )}
 
-                          {isDirector && selectedSetlistId && (
+                          {canManageEvents && selectedSetlistId && (
                             <form
                               onSubmit={handleAddSongToSetlist}
                               style={{
@@ -3031,7 +3618,7 @@ export default function CueStageHomePage() {
                                 </div>
 
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                  {isDirector && (
+                                  {canManageEvents && (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -3053,7 +3640,7 @@ export default function CueStageHomePage() {
                                       {editingItemId === activeItem.item_id ? 'Cancelar' : 'Editar ítem'}
                                     </button>
                                   )}
-                                  {isDirector && selectedGroupId && activeSongRecord && !activeSongRecord.source_global_song_id && (
+                                  {hasGroupPermission(effectiveRole, 'share_song_library') && selectedGroupId && activeSongRecord && !activeSongRecord.source_global_song_id && (
                                     <SubmitToLibraryModal
                                       groupId={selectedGroupId}
                                       song={activeSongRecord}
@@ -3084,7 +3671,7 @@ export default function CueStageHomePage() {
                                 </div>
                               </div>
 
-                              {editingItemId === activeItem.item_id && isDirector && (
+                              {editingItemId === activeItem.item_id && canManageEvents && (
                                 <div
                                   className="cs-inline-form-4"
                                   style={{
@@ -3182,7 +3769,7 @@ export default function CueStageHomePage() {
                                     </div>
                                   </button>
 
-                                  {isDirector && (
+                                  {canManageEvents && (
                                     <div style={{ display: 'flex', gap: '6px' }}>
                                       <button
                                         type="button"
@@ -3276,7 +3863,7 @@ export default function CueStageHomePage() {
                   {selectedGroupId && (
                     <LibraryModal
                       groupId={selectedGroupId}
-                      isDirector={isDirector}
+                      isDirector={canManageSongs}
                       setlists={setlists.map((sl) => ({ id: sl.id, name: sl.name, service_date: sl.event_date }))}
                       activeSetlistId={selectedSetlistId || null}
                       theme={resolvedTheme}
@@ -3311,7 +3898,7 @@ export default function CueStageHomePage() {
                   )}
                 </div>
 
-                {songsSubTab === 'repertorio' && isDirector && (
+                {songsSubTab === 'repertorio' && canManageSongs && (
                   <NewSongSplitButton
                     disabled={!selectedGroupId}
                     isDark={palette.isDark}
@@ -3339,7 +3926,7 @@ export default function CueStageHomePage() {
                 </section>
               ) : (
                 <>
-                  {isDirector && showNewSongForm && (
+                  {canManageSongs && showNewSongForm && (
                     <form
                       onSubmit={handleSubmitSongForm}
                       style={{
@@ -3558,7 +4145,7 @@ export default function CueStageHomePage() {
                                         {isFav ? '♥' : '♡'}
                                       </button>
 
-                                      {isDirector && (
+                                      {canManageSongs && (
                                         <button
                                           type="button"
                                           aria-label="Más acciones"
@@ -3582,7 +4169,7 @@ export default function CueStageHomePage() {
                                       )}
                                     </div>
 
-                                    {menuOpen && isDirector && (
+                                    {menuOpen && canManageSongs && (
                                       <div
                                         role="menu"
                                         onClick={(e) => e.stopPropagation()}
@@ -3610,16 +4197,18 @@ export default function CueStageHomePage() {
                                         >
                                           Editar
                                         </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setOpenSongMenuId(null);
-                                            void handleDeleteSong(s.id, s.title);
-                                          }}
-                                          style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                        >
-                                          Eliminar
-                                        </button>
+                                        {hasGroupPermission(effectiveRole, 'delete_song') && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenSongMenuId(null);
+                                              void handleDeleteSong(s.id, s.title);
+                                            }}
+                                            style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                          >
+                                            Eliminar
+                                          </button>
+                                        )}
                                       </div>
                                     )}
                                   </td>
@@ -3664,7 +4253,7 @@ export default function CueStageHomePage() {
                                 >
                                   {isFav ? '♥' : '♡'}
                                 </button>
-                                {isDirector && (
+                                {canManageSongs && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -3678,7 +4267,7 @@ export default function CueStageHomePage() {
                                 )}
                               </div>
 
-                              {menuOpen && isDirector && (
+                              {menuOpen && canManageSongs && (
                                 <div
                                   role="menu"
                                   onClick={(e) => e.stopPropagation()}
@@ -3705,16 +4294,18 @@ export default function CueStageHomePage() {
                                   >
                                     Editar
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenSongMenuId(null);
-                                      void handleDeleteSong(s.id, s.title);
-                                    }}
-                                    style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
-                                  >
-                                    Eliminar
-                                  </button>
+                                  {hasGroupPermission(effectiveRole, 'delete_song') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenSongMenuId(null);
+                                        void handleDeleteSong(s.id, s.title);
+                                      }}
+                                      style={{ width: '100%', padding: '8px 12px', border: 'none', background: 'transparent', color: palette.dangerText, fontSize: '13px', textAlign: 'left', cursor: 'pointer' }}
+                                    >
+                                      Eliminar
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -3742,7 +4333,7 @@ export default function CueStageHomePage() {
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <form onSubmit={handleCreateGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 700 }}>Crear nuevo grupo (serás Director)</div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>Crear nuevo grupo (serás Propietario)</div>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <input placeholder="Nombre del grupo o banda" value={newGroupName} onChange={(e) => setNewGroupName(e.target.value)} style={{ ...palette.inputStyle, flex: 1 }} />
                       <button type="submit" style={{ backgroundColor: '#d97706', color: '#ffffff', border: 'none', padding: '9px 14px', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}>
@@ -3751,7 +4342,7 @@ export default function CueStageHomePage() {
                     </div>
                   </form>
 
-                  {isDirector && activeGroup && (
+                  {canManageGroup && activeGroup && (
                     <form onSubmit={handleRenameGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       <div style={{ fontSize: '13px', fontWeight: 700 }}>Renombrar grupo o rotar código</div>
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -3771,7 +4362,7 @@ export default function CueStageHomePage() {
                   )}
 
                   <form onSubmit={handleJoinGroup} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 700 }}>Unirse a un grupo con código (entras como Músico)</div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>Unirse a un grupo con código (entras como Miembro)</div>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <input placeholder="Ej. CUE-A1B2C3" value={joinCodeInput} onChange={(e) => setJoinCodeInput(e.target.value)} style={{ ...palette.inputStyle, flex: 1 }} />
                       <button type="submit" style={{ backgroundColor: '#0284c7', color: '#ffffff', border: 'none', padding: '9px 14px', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
@@ -3780,102 +4371,178 @@ export default function CueStageHomePage() {
                     </div>
                   </form>
 
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setRolesModalOpen(true)}
+                      style={{
+                        backgroundColor: palette.subtleSurface,
+                        color: palette.linkColor,
+                        border: `1px solid ${palette.borderColor}`,
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Ver roles y permisos
+                    </button>
+                  </div>
+
                   {groupFeedback && <div style={{ fontSize: '13px', color: palette.statusText, fontWeight: 600 }}>{groupFeedback}</div>}
                 </div>
 
                 <div>
-                  <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '10px' }}>
-                    Miembros en {activeGroup?.name ?? 'el grupo'}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      marginBottom: '10px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>
+                      Miembros en {activeGroup?.name ?? 'el grupo'} ({filteredMembers.length}/{members.length})
+                    </div>
+                    {canInviteMembers && selectedGroupId && (
+                      <button
+                        type="button"
+                        onClick={() => setInviteModalOpen(true)}
+                        style={{
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '7px 13px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        + Invitar
+                      </button>
+                    )}
                   </div>
+
+                  <input
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Buscar un miembro por nombre, correo, usuario o rol..."
+                    style={{ ...palette.inputStyle, marginBottom: '10px', padding: '8px 12px', fontSize: '13px' }}
+                  />
+
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {members.map((m) => {
-                      const nextRole: UserRole = m.role === 'director' ? 'musico' : 'director';
-                      const isSelected = selectedMember?.user_id === m.user_id;
-                      return (
-                        <div
-                          key={m.user_id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '10px',
-                            padding: '9px 12px',
-                            borderRadius: '10px',
-                            backgroundColor: isSelected ? palette.activeSetlistBg : palette.subtleSurface,
-                            border: isSelected ? '1.5px solid #2563eb' : `1px solid ${palette.borderColor}`,
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedMemberId(m.user_id)}
+                    {filteredMembers.length === 0 ? (
+                      <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                        No hay miembros que coincidan con la búsqueda.
+                      </p>
+                    ) : (
+                      filteredMembers.map((m) => {
+                        const memberRole = normalizeGroupRole(m.role);
+                        const isSelected = selectedMember?.user_id === m.user_id;
+                        return (
+                          <div
+                            key={m.user_id}
                             style={{
-                              background: 'transparent',
-                              border: 'none',
-                              padding: 0,
-                              textAlign: 'left',
-                              color: palette.textPrimary,
-                              cursor: 'pointer',
                               display: 'flex',
+                              justifyContent: 'space-between',
                               alignItems: 'center',
                               gap: '10px',
-                              flex: 1,
-                              minWidth: '180px',
+                              padding: '9px 12px',
+                              borderRadius: '10px',
+                              backgroundColor: isSelected ? palette.activeSetlistBg : palette.subtleSurface,
+                              border: isSelected ? '1.5px solid #2563eb' : `1px solid ${palette.borderColor}`,
+                              flexWrap: 'wrap',
                             }}
                           >
-                            {m.avatar_url ? (
-                              <img
-                                src={m.avatar_url}
-                                alt={m.name}
-                                style={{ width: '34px', height: '34px', borderRadius: '999px', objectFit: 'cover' }}
-                              />
-                            ) : (
-                              <div
-                                style={{
-                                  width: '34px',
-                                  height: '34px',
-                                  borderRadius: '999px',
-                                  backgroundColor: '#2563eb',
-                                  color: '#ffffff',
-                                  display: 'grid',
-                                  placeItems: 'center',
-                                  fontSize: '12px',
-                                  fontWeight: 800,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {m.name.slice(0, 2).toUpperCase()}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedMemberId(m.user_id)}
+                              style={{
+                                background: 'transparent',
+                                border: 'none',
+                                padding: 0,
+                                textAlign: 'left',
+                                color: palette.textPrimary,
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '10px',
+                                flex: 1,
+                                minWidth: '180px',
+                              }}
+                            >
+                              {m.avatar_url ? (
+                                <img
+                                  src={m.avatar_url}
+                                  alt={m.name}
+                                  style={{ width: '34px', height: '34px', borderRadius: '999px', objectFit: 'cover' }}
+                                />
+                              ) : (
+                                <div
+                                  style={{
+                                    width: '34px',
+                                    height: '34px',
+                                    borderRadius: '999px',
+                                    backgroundColor: '#2563eb',
+                                    color: '#ffffff',
+                                    display: 'grid',
+                                    placeItems: 'center',
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {m.name.slice(0, 2).toUpperCase()}
+                                </div>
+                              )}
+                              <div>
+                                <div style={{ fontSize: '13px', fontWeight: 700 }}>{m.name}</div>
+                                <div style={{ fontSize: '11px', color: palette.textSecondary }}>
+                                  {m.email} · <strong>{ROLE_LABELS[memberRole]}</strong>
+                                </div>
                               </div>
-                            )}
-                            <div>
-                              <div style={{ fontSize: '13px', fontWeight: 700 }}>{m.name}</div>
-                              <div style={{ fontSize: '11px', color: palette.textSecondary }}>
-                                {m.email} · <strong>{m.role === 'director' ? 'Director' : 'Músico'}</strong>
-                              </div>
-                            </div>
-                          </button>
+                            </button>
 
-                          {isDirector && (
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button
-                                type="button"
-                                onClick={() => handleChangeMemberRole(m.user_id, nextRole)}
-                                style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                              >
-                                {m.role === 'director' ? 'Pasar a Músico' : 'Hacer Director'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveMember(m.user_id, m.name)}
-                                style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
-                              >
-                                Quitar
-                              </button>
+                            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                              {canAssignAdmin && memberRole !== 'propietario' && (
+                                <select
+                                  aria-label={`Rol de ${m.name}`}
+                                  value={memberRole}
+                                  onChange={(e) => handleChangeMemberRole(m.user_id, e.target.value as GroupRole)}
+                                  style={{
+                                    padding: '5px 8px',
+                                    borderRadius: '7px',
+                                    border: `1px solid ${palette.secondaryBtnBorder}`,
+                                    backgroundColor: palette.secondaryBtnBg,
+                                    color: palette.textPrimary,
+                                    fontSize: '12px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  <option value="administrador">Administrador</option>
+                                  <option value="editor">Editor</option>
+                                  <option value="programador">Programador</option>
+                                  <option value="miembro">Miembro</option>
+                                </select>
+                              )}
+                              {canRemoveMembers && memberRole !== 'propietario' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMember(m.user_id, m.name)}
+                                  style={{ padding: '6px 10px', borderRadius: '7px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                                >
+                                  Quitar
+                                </button>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               </section>
@@ -3884,14 +4551,17 @@ export default function CueStageHomePage() {
                 <MemberProfileCard
                   key={selectedMember.user_id}
                   theme={resolvedTheme}
-                  member={selectedMember}
+                  member={{
+                    ...selectedMember,
+                    role: normalizeGroupRole(selectedMember.role),
+                  }}
                   profile={{
                     userId: selectedMember.user_id,
                     username: selectedMember.username ?? undefined,
                     phone: selectedMember.phone ?? undefined,
                     avatarUrl: selectedMember.avatar_url ?? undefined,
                   }}
-                  blocks={availabilityBlocks}
+                  blocks={memberBlocks}
                   canEdit={selectedMember.user_id === user.id}
                   onSaveProfile={(next) => {
                     void handleSaveMemberProfile(next);
@@ -3911,19 +4581,41 @@ export default function CueStageHomePage() {
       </main>
 
       {selectedGroupId && (
-        <BlockAvailabilityModal
-          open={blockModalOpen}
-          theme={resolvedTheme}
-          groupId={selectedGroupId}
-          userId={user.id}
-          userName={user.name}
-          defaultDate={blockDefaultDate}
-          onClose={() => setBlockModalOpen(false)}
-          onSave={(blk) => {
-            void handleSaveAvailabilityBlock(blk);
-          }}
-        />
+        <>
+          <InviteMemberModal
+            open={inviteModalOpen}
+            theme={resolvedTheme}
+            groupId={selectedGroupId}
+            onClose={() => setInviteModalOpen(false)}
+            onInvited={async ({ message }) => {
+              setGroupFeedback(message);
+              await Promise.all([
+                loadGroupMembers(selectedGroupId),
+                loadGroupsAndInit(selectedGroupId),
+              ]);
+            }}
+          />
+
+          <BlockAvailabilityModal
+            open={blockModalOpen}
+            theme={resolvedTheme}
+            groupId={selectedGroupId}
+            userId={user.id}
+            userName={user.name}
+            defaultDate={blockDefaultDate}
+            onClose={() => setBlockModalOpen(false)}
+            onSave={(blk) => {
+              void handleSaveAvailabilityBlock(blk);
+            }}
+          />
+        </>
       )}
+
+      <RolesPermissionsModal
+        open={rolesModalOpen}
+        theme={resolvedTheme}
+        onClose={() => setRolesModalOpen(false)}
+      />
     </div>
   );
 }

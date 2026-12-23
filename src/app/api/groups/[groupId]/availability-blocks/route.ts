@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { hasGroupPermission, normalizeGroupRole } from '@/lib/group-permissions';
 
 const createBlockSchema = z.object({
   reason: z.string().trim().max(150).optional(),
@@ -12,14 +13,14 @@ const createBlockSchema = z.object({
   endTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
 });
 
-async function getMembership(groupId: string, userId: string) {
+async function getMembershipRole(groupId: string, userId: string) {
   const [row] = await sql`
     SELECT role
     FROM group_members
     WHERE group_id = ${groupId} AND user_id = ${userId}
     LIMIT 1
   `;
-  return row as { role: 'director' | 'musico' } | undefined;
+  return row ? normalizeGroupRole(String(row.role)) : null;
 }
 
 export async function GET(
@@ -33,8 +34,8 @@ export async function GET(
     }
 
     const { groupId } = await context.params;
-    const membership = await getMembership(groupId, session.id);
-    if (!membership) {
+    const role = await getMembershipRole(groupId, session.id);
+    if (!role) {
       return NextResponse.json({ error: 'Sin acceso al grupo' }, { status: 403 });
     }
 
@@ -59,10 +60,7 @@ export async function GET(
     return NextResponse.json({ blocks });
   } catch (error) {
     console.error('GET /api/groups/[groupId]/availability-blocks:', error);
-    return NextResponse.json(
-      { error: 'No se pudieron cargar los bloqueos' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'No se pudieron cargar los bloqueos' }, { status: 500 });
   }
 }
 
@@ -77,8 +75,8 @@ export async function POST(
     }
 
     const { groupId } = await context.params;
-    const membership = await getMembership(groupId, session.id);
-    if (!membership) {
+    const role = await getMembershipRole(groupId, session.id);
+    if (!role) {
       return NextResponse.json({ error: 'Sin acceso al grupo' }, { status: 403 });
     }
 
@@ -101,6 +99,13 @@ export async function POST(
     const startTime = allDay ? null : (parsed.data.startTime ?? '08:00');
     const endTime = allDay ? null : (parsed.data.endTime ?? '12:00');
 
+    if (!allDay && startTime && endTime && endTime <= startTime) {
+      return NextResponse.json(
+        { error: 'La hora de fin debe ser mayor que la hora de inicio' },
+        { status: 400 }
+      );
+    }
+
     const [created] = await sql`
       INSERT INTO availability_blocks
         (group_id, user_id, reason, all_day, start_date, end_date, start_time, end_time)
@@ -118,16 +123,10 @@ export async function POST(
         end_time AS "endTime"
     `;
 
-    return NextResponse.json(
-      { block: { ...created, userName: session.name } },
-      { status: 201 }
-    );
+    return NextResponse.json({ block: { ...created, userName: session.name } }, { status: 201 });
   } catch (error) {
     console.error('POST /api/groups/[groupId]/availability-blocks:', error);
-    return NextResponse.json(
-      { error: 'No se pudo guardar el bloqueo' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'No se pudo guardar el bloqueo' }, { status: 500 });
   }
 }
 
@@ -142,8 +141,8 @@ export async function DELETE(
     }
 
     const { groupId } = await context.params;
-    const membership = await getMembership(groupId, session.id);
-    if (!membership) {
+    const role = await getMembershipRole(groupId, session.id);
+    if (!role) {
       return NextResponse.json({ error: 'Sin acceso al grupo' }, { status: 403 });
     }
 
@@ -163,7 +162,8 @@ export async function DELETE(
       return NextResponse.json({ error: 'Bloqueo no encontrado' }, { status: 404 });
     }
 
-    if (existing.user_id !== session.id && membership.role !== 'director') {
+    const canManageOthers = hasGroupPermission(role, 'remove_members') || role === 'administrador';
+    if (existing.user_id !== session.id && !canManageOthers) {
       return NextResponse.json(
         { error: 'Sin permiso para eliminar este bloqueo' },
         { status: 403 }
@@ -178,9 +178,6 @@ export async function DELETE(
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error('DELETE /api/groups/[groupId]/availability-blocks:', error);
-    return NextResponse.json(
-      { error: 'No se pudo eliminar el bloqueo' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'No se pudo eliminar el bloqueo' }, { status: 500 });
   }
 }

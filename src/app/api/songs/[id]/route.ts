@@ -1,6 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { getGroupMemberRole } from '@/lib/group-auth';
+import { hasGroupPermission } from '@/lib/group-permissions';
+
+const patchSongSchema = z.object({
+  title: z.string().trim().min(1).max(180).optional(),
+  artist: z.string().trim().max(140).nullable().optional(),
+  original_key: z.string().trim().min(1).max(10).optional(),
+  bpm: z.number().int().min(1).max(299).nullable().optional(),
+  content_chordpro: z.string().min(1).optional(),
+  general_notes: z.string().nullable().optional(),
+});
 
 export async function PATCH(
   req: NextRequest,
@@ -13,23 +25,6 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
-    const [access] = await sql`
-      SELECT so.id, gm.role
-      FROM songs so
-      JOIN group_members gm ON gm.group_id = so.group_id
-      WHERE so.id = ${id} AND gm.user_id = ${user.id}
-      LIMIT 1
-    `;
-    if (!access) {
-      return NextResponse.json({ error: 'Canción no encontrada' }, { status: 404 });
-    }
-    if (access.role !== 'director') {
-      return NextResponse.json(
-        { error: 'Solo un director puede editar canciones' },
-        { status: 403 }
-      );
-    }
-
     const [current] = await sql`
       SELECT *
       FROM songs
@@ -40,30 +35,37 @@ export async function PATCH(
       return NextResponse.json({ error: 'Canción no encontrada' }, { status: 404 });
     }
 
-    const body = await req.json().catch(() => ({}));
-    const title =
-      typeof body.title === 'string' && body.title.trim()
-        ? body.title.trim()
-        : current.title;
-    const artist = body.artist !== undefined ? body.artist : current.artist;
-    const originalKey =
-      typeof body.original_key === 'string' && body.original_key.trim()
-        ? body.original_key.trim()
-        : current.original_key;
-    const bpm = body.bpm !== undefined ? body.bpm : current.bpm;
-    const contentChordpro =
-      typeof body.content_chordpro === 'string' && body.content_chordpro.trim()
-        ? body.content_chordpro
-        : current.content_chordpro;
+    if (current.group_id) {
+      const role = await getGroupMemberRole(String(current.group_id), user.id);
+      if (!role || !hasGroupPermission(role, 'add_edit_song')) {
+        return NextResponse.json(
+          { error: 'No tienes permiso para editar canciones' },
+          { status: 403 }
+        );
+      }
+    } else if (user.role !== 'director') {
+      return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
+    }
 
+    const rawBody = await req.json().catch(() => null);
+    const parsed = patchSongSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Datos inválidos', details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
     const [updated] = await sql`
       UPDATE songs
       SET
-        title = ${title},
-        artist = ${artist},
-        original_key = ${originalKey},
-        bpm = ${bpm},
-        content_chordpro = ${contentChordpro}
+        title = ${d.title ?? current.title},
+        artist = ${d.artist !== undefined ? d.artist : current.artist},
+        original_key = ${d.original_key ?? current.original_key},
+        bpm = ${d.bpm !== undefined ? d.bpm : current.bpm},
+        content_chordpro = ${d.content_chordpro ?? current.content_chordpro},
+        general_notes = ${d.general_notes !== undefined ? d.general_notes : current.general_notes}
       WHERE id = ${id}
       RETURNING *
     `;
@@ -86,21 +88,26 @@ export async function DELETE(
     }
 
     const { id } = await context.params;
-    const [access] = await sql`
-      SELECT so.id, gm.role
-      FROM songs so
-      JOIN group_members gm ON gm.group_id = so.group_id
-      WHERE so.id = ${id} AND gm.user_id = ${user.id}
+    const [current] = await sql`
+      SELECT id, group_id
+      FROM songs
+      WHERE id = ${id}
       LIMIT 1
     `;
-    if (!access) {
+    if (!current) {
       return NextResponse.json({ error: 'Canción no encontrada' }, { status: 404 });
     }
-    if (access.role !== 'director') {
-      return NextResponse.json(
-        { error: 'Solo un director puede eliminar canciones' },
-        { status: 403 }
-      );
+
+    if (current.group_id) {
+      const role = await getGroupMemberRole(String(current.group_id), user.id);
+      if (!role || !hasGroupPermission(role, 'delete_song')) {
+        return NextResponse.json(
+          { error: 'No tienes permiso para eliminar canciones' },
+          { status: 403 }
+        );
+      }
+    } else if (user.role !== 'director') {
+      return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
     }
 
     await sql`DELETE FROM setlist_items WHERE song_id = ${id}`;

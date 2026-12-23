@@ -3,10 +3,23 @@ import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
 
+const avatarUrlSchema = z
+  .string()
+  .trim()
+  .max(2_200_000)
+  .refine(
+    (val) =>
+      val === '' ||
+      val.startsWith('https://') ||
+      val.startsWith('http://') ||
+      val.startsWith('data:image/'),
+    'La URL del avatar debe ser http(s) o una imagen válida'
+  );
+
 const patchProfileSchema = z.object({
   username: z.string().trim().max(60).nullable().optional(),
   phone: z.string().trim().max(30).nullable().optional(),
-  avatar_url: z.string().trim().max(2_200_000).nullable().optional(),
+  avatar_url: avatarUrlSchema.nullable().optional(),
 });
 
 export async function GET() {
@@ -44,11 +57,31 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const username = parsed.data.username ? parsed.data.username : null;
-  const phone = parsed.data.phone ? parsed.data.phone : null;
-  const avatarUrl = parsed.data.avatar_url ? parsed.data.avatar_url : null;
-
   try {
+    const [current] = await sql`
+      SELECT username, phone, avatar_url
+      FROM users
+      WHERE id = ${session.id}
+      LIMIT 1
+    `;
+
+    if (!current) {
+      return NextResponse.json({ error: 'Usuario no encontrado' }, { status: 404 });
+    }
+
+    const username =
+      parsed.data.username !== undefined
+        ? parsed.data.username || null
+        : current.username;
+    const phone =
+      parsed.data.phone !== undefined
+        ? parsed.data.phone || null
+        : current.phone;
+    const avatarUrl =
+      parsed.data.avatar_url !== undefined
+        ? parsed.data.avatar_url || null
+        : current.avatar_url;
+
     const [updated] = await sql`
       UPDATE users
       SET username = ${username},

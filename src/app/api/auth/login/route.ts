@@ -7,6 +7,7 @@ import {
   verifyPassword,
   type UserRole,
 } from '@/lib/auth';
+import { acceptPendingInvitationsForUser } from '@/lib/group-auth';
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -15,7 +16,7 @@ const loginSchema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -39,6 +40,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const acceptedInvitations = await acceptPendingInvitationsForUser({
+      userId: String(user.id),
+      email: String(user.email),
+      username: user.username ? String(user.username) : null,
+    });
+
     const role = (user.role === 'director' ? 'director' : 'musico') as UserRole;
     const sessionUser = {
       id: String(user.id),
@@ -57,7 +64,10 @@ export async function POST(request: NextRequest) {
       role: sessionUser.role,
     });
 
-    const res = NextResponse.json({ user: sessionUser }, { status: 200 });
+    const res = NextResponse.json(
+      { user: sessionUser, accepted_invitations: acceptedInvitations },
+      { status: 200 }
+    );
 
     res.cookies.set(SESSION_COOKIE_NAME, token, {
       httpOnly: true,

@@ -8,6 +8,7 @@ import {
   SESSION_COOKIE_NAME,
   type UserRole,
 } from '@/lib/auth';
+import { acceptPendingInvitationsForUser } from '@/lib/group-auth';
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'El nombre es muy corto').max(120),
@@ -28,7 +29,10 @@ function buildDefaultUsername(name: string, email: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9]/g, '')
     .toLowerCase();
-  const prefix = base.length >= 4 ? base.slice(0, 14) : email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || 'usuario';
+  const prefix =
+    base.length >= 4
+      ? base.slice(0, 14)
+      : email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 14) || 'usuario';
   const suffix = crypto.randomBytes(2).toString('hex');
   return `${prefix}_${suffix}`.slice(0, 60);
 }
@@ -77,8 +81,14 @@ export async function POST(request: NextRequest) {
 
     await sql`
       INSERT INTO group_members (group_id, user_id, role)
-      VALUES (${createdGroup.id}, ${createdUser.id}, 'director')
+      VALUES (${createdGroup.id}, ${createdUser.id}, 'propietario')
     `;
+
+    const acceptedInvitations = await acceptPendingInvitationsForUser({
+      userId: String(createdUser.id),
+      email: String(createdUser.email),
+      username: createdUser.username ? String(createdUser.username) : null,
+    });
 
     const sessionUser = {
       id: String(createdUser.id),
@@ -98,7 +108,11 @@ export async function POST(request: NextRequest) {
     });
 
     const res = NextResponse.json(
-      { user: sessionUser, defaultGroup: createdGroup },
+      {
+        user: sessionUser,
+        defaultGroup: createdGroup,
+        accepted_invitations: acceptedInvitations,
+      },
       { status: 201 }
     );
 

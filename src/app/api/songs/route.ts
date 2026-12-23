@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
+import { getGroupMemberRole } from '@/lib/group-auth';
+import { hasGroupPermission } from '@/lib/group-permissions';
 
 const createSongSchema = z.object({
   title: z.string().min(1).max(180),
@@ -25,12 +27,8 @@ export async function GET(request: NextRequest) {
     const groupId = request.nextUrl.searchParams.get('groupId');
 
     if (groupId) {
-      const [member] = await sql`
-        SELECT role FROM group_members
-        WHERE group_id = ${groupId} AND user_id = ${user.id}
-        LIMIT 1
-      `;
-      if (!member) {
+      const role = await getGroupMemberRole(groupId, user.id);
+      if (!role) {
         return NextResponse.json(
           { error: 'No perteneces a este grupo' },
           { status: 403 }
@@ -124,32 +122,29 @@ export async function POST(request: NextRequest) {
     let targetGroupId = d.group_id;
 
     if (!targetGroupId) {
-      const [firstDirectorGroup] = await sql`
-        SELECT group_id
+      const memberships = await sql`
+        SELECT group_id, role
         FROM group_members
-        WHERE user_id = ${user.id} AND role = 'director'
+        WHERE user_id = ${user.id}
         ORDER BY joined_at ASC
-        LIMIT 1
       `;
-      targetGroupId = firstDirectorGroup?.group_id;
+      const allowed = memberships.find((m) =>
+        hasGroupPermission(String(m.role) as never, 'add_edit_song')
+      );
+      targetGroupId = allowed?.group_id;
     }
 
     if (!targetGroupId) {
       return NextResponse.json(
-        { error: 'Debes pertenecer a un grupo como director para crear canciones' },
+        { error: 'No tienes permiso para agregar canciones en ningún grupo' },
         { status: 403 }
       );
     }
 
-    const [membership] = await sql`
-      SELECT role FROM group_members
-      WHERE group_id = ${targetGroupId} AND user_id = ${user.id}
-      LIMIT 1
-    `;
-
-    if (!membership || membership.role !== 'director') {
+    const role = await getGroupMemberRole(targetGroupId, user.id);
+    if (!role || !hasGroupPermission(role, 'add_edit_song')) {
       return NextResponse.json(
-        { error: 'Solo un director del grupo puede agregar canciones al repertorio' },
+        { error: 'No tienes permiso para agregar canciones al repertorio' },
         { status: 403 }
       );
     }

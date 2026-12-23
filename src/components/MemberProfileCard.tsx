@@ -3,6 +3,11 @@
 import React, { useRef, useState } from 'react';
 import type { ResolvedTheme } from '@/hooks/useCueStageSettings';
 import type { AvailabilityBlock } from '@/components/BlockAvailabilityModal';
+import {
+  normalizeGroupRole,
+  ROLE_LABELS,
+  type GroupRole,
+} from '@/lib/group-permissions';
 
 export interface MemberProfileDetails {
   userId: string;
@@ -11,13 +16,15 @@ export interface MemberProfileDetails {
   avatarUrl?: string;
 }
 
+type CardRole = GroupRole | 'director' | 'musico';
+
 interface MemberProfileCardProps {
   theme: ResolvedTheme;
   member: {
     user_id: string;
     name: string;
     email: string;
-    role: 'director' | 'musico';
+    role: CardRole;
   };
   profile?: MemberProfileDetails;
   blocks?: AvailabilityBlock[];
@@ -41,7 +48,7 @@ function getInitials(name: string): string {
     .trim()
     .split(/\s+/)
     .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
+    .map((p) => p[0]?.toUpperCase ?? '')
     .join('');
 }
 
@@ -64,6 +71,9 @@ export function MemberProfileCard({
   const [phone, setPhone] = useState(profile?.phone || '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl || '');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const normalizedRole = normalizeGroupRole(member.role);
+  const roleLabel = ROLE_LABELS[normalizedRole].toUpperCase();
 
   const cardBg = isDark ? '#111827' : '#ffffff';
   const border = isDark ? '#1f2937' : '#e2e8f0';
@@ -101,11 +111,14 @@ export function MemberProfileCard({
     setEditing(false);
   }
 
-  const memberBlocks = blocks.filter((b) => b.userId === member.user_id);
+  const memberBlocks = blocks.filter((b) => {
+    const blockWithSnake = b as AvailabilityBlock & { user_id?: string };
+    const blockUserId = b.userId ?? blockWithSnake.user_id;
+    return blockUserId === member.user_id;
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Cabecera tipo referencia */}
       <section
         style={{
           backgroundColor: cardBg,
@@ -199,7 +212,7 @@ export function MemberProfileCard({
                 letterSpacing: '0.04em',
               }}
             >
-              {member.role === 'director' ? 'DIRECTOR' : 'MIEMBRO'}
+              {roleLabel}
             </span>
           </div>
         </div>
@@ -268,7 +281,6 @@ export function MemberProfileCard({
         )}
       </section>
 
-      {/* Selector Personal / Horario */}
       <div
         style={{
           display: 'inline-flex',
