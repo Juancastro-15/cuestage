@@ -679,7 +679,7 @@ export default function CueStageHomePage() {
     }));
   }
 
-const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
+  const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
   const canInviteMembers = hasGroupPermission(effectiveRole, 'invite_members');
   const canAssignAdmin = hasGroupPermission(effectiveRole, 'assign_admin');
   const canRemoveMembers = hasGroupPermission(effectiveRole, 'remove_members');
@@ -2453,7 +2453,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
           gap: '20px',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', minWidth: 0 }}>
           <div style={{ padding: '0 6px' }}>
             <CueStageBrandMark dark={palette.isDark} />
             <div style={{ fontSize: '11px', color: palette.textSecondary, marginTop: '6px' }}>
@@ -2581,7 +2581,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
               gap: '12px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', minWidth: 0 }}>
               <span style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>
                 {activeNav === 'inicio' && 'Inicio'}
                 {activeNav === 'calendario' && 'Inicio > Horario'}
@@ -2602,6 +2602,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                     border: `1px solid ${palette.secondaryBtnBorder}`,
                     fontSize: '13px',
                     fontWeight: 700,
+                    maxWidth: '100%',
                   }}
                 >
                   {groups.map((g) => (
@@ -2680,7 +2681,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                       right: 0,
                       top: '46px',
                       width: '340px',
-                      maxWidth: '90vw',
+                      maxWidth: 'calc(100vw - 32px)',
                       ...palette.cardStyle,
                       padding: '14px',
                       zIndex: 80,
@@ -2832,15 +2833,8 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
 
           {/* SECCIÓN: INICIO */}
           {activeNav === 'inicio' && (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'minmax(0, 1.85fr) minmax(280px, 1fr)',
-                gap: '18px',
-                alignItems: 'start',
-              }}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div className="cs-home-grid">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
                 <section
                   style={{
                     ...palette.cardStyle,
@@ -2868,7 +2862,18 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                       >
                         PRÓXIMO EVENTO
                       </span>
-                      <h2 style={{ margin: 0, fontSize: '26px', fontWeight: 800 }}>{activeEvent.name}</h2>
+                      <h2
+                        style={{
+                          margin: 0,
+                          fontSize: '26px',
+                          fontWeight: 800,
+                          maxWidth: '100%',
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {activeEvent.name}
+                      </h2>
                       <p style={{ margin: 0, color: palette.textSecondary, fontSize: '14px' }}>
                         {activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'} · {activeEventMeta.time} · {activeEventMeta.location} · {items.length} canciones
                       </p>
@@ -2987,7 +2992,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
                 <button
                   type="button"
                   onClick={() => setActiveNav('grupos')}
@@ -3359,7 +3364,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                           )}
                         </div>
 
-                        <h1 style={{ margin: '0 0 12px', fontSize: '30px', fontWeight: 800 }}>
+                        <h1 style={{ margin: '0 0 12px', fontSize: '30px', fontWeight: 800, overflowWrap: 'anywhere' }}>
                           {activeEvent.name}
                         </h1>
 
@@ -4091,8 +4096,13 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                         <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
                       </div>
 
-                      <ChordEditorToolbar textareaRef={chordTextareaRef} value={newChordPro} onChange={setNewChordPro} originalKey={newOriginalKey} />
-
+                      <ChordEditorToolbar
+                        textareaRef={chordTextareaRef}
+                        value={newChordPro}
+                        onChange={setNewChordPro}
+                        originalKey={newOriginalKey}
+                        theme={resolvedTheme}
+                      />
                       <textarea
                         ref={chordTextareaRef}
                         value={newChordPro}
@@ -4345,6 +4355,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                                           right: '8px',
                                           top: '42px',
                                           minWidth: '175px',
+                                          maxWidth: 'calc(100vw - 32px)',
                                           backgroundColor: palette.cardStyle.backgroundColor as string,
                                           border: `1px solid ${palette.borderColor}`,
                                           borderRadius: '10px',
@@ -4458,6 +4469,7 @@ const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user
                                     right: '10px',
                                     top: '40px',
                                     minWidth: '170px',
+                                    maxWidth: 'calc(100vw - 32px)',
                                     backgroundColor: palette.cardStyle.backgroundColor as string,
                                     border: `1px solid ${palette.borderColor}`,
                                     borderRadius: '10px',

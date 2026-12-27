@@ -15,6 +15,7 @@ interface ChordEditorToolbarProps {
   value: string;
   onChange: (next: string) => void;
   originalKey: string;
+  theme?: 'light' | 'dark' | 'system';
 }
 
 const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
@@ -37,7 +38,57 @@ export function ChordEditorToolbar({
   value,
   onChange,
   originalKey,
+  theme = 'light',
 }: ChordEditorToolbarProps) {
+  const [systemDark, setSystemDark] = useState(false);
+
+  useEffect(() => {
+    if (theme !== 'system' || typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [theme]);
+
+  const isDark = theme === 'dark' || (theme === 'system' && systemDark);
+
+  const palette = useMemo(
+    () =>
+      isDark
+        ? {
+            containerBg: '#0b1220',
+            containerBorder: '#334155',
+            label: '#94a3b8',
+            selectBg: '#111827',
+            selectBorder: '#334155',
+            selectText: '#f8fafc',
+            chipBg: '#111827',
+            chipBorder: '#334155',
+            chipText: '#e2e8f0',
+            dangerBg: '#450a0a',
+            dangerBorder: '#7f1d1d',
+            dangerText: '#fca5a5',
+            divider: '#334155',
+          }
+        : {
+            containerBg: '#f8fafc',
+            containerBorder: '#e2e8f0',
+            label: '#475569',
+            selectBg: '#ffffff',
+            selectBorder: '#cbd5e1',
+            selectText: '#0f172a',
+            chipBg: '#f8fafc',
+            chipBorder: '#cbd5e1',
+            chipText: '#1e293b',
+            dangerBg: '#fef2f2',
+            dangerBorder: '#fecaca',
+            dangerText: '#b91c1c',
+            divider: '#cbd5e1',
+          },
+    [isDark]
+  );
+
   const normalizedRoot = useMemo(() => {
     const raw = (originalKey || 'G').trim();
     const idx = keyToSemitone(raw);
@@ -109,9 +160,9 @@ export function ChordEditorToolbar({
   const chipStyle: React.CSSProperties = {
     padding: '4px 9px',
     borderRadius: '999px',
-    border: '1px solid #cbd5e1',
-    backgroundColor: '#f8fafc',
-    color: '#1e293b',
+    border: `1px solid ${palette.chipBorder}`,
+    backgroundColor: palette.chipBg,
+    color: palette.chipText,
     fontSize: '12px',
     fontWeight: 600,
     cursor: 'pointer',
@@ -121,9 +172,9 @@ export function ChordEditorToolbar({
   const selectStyle: React.CSSProperties = {
     padding: '6px 8px',
     borderRadius: '8px',
-    border: '1px solid #cbd5e1',
-    backgroundColor: '#ffffff',
-    color: '#0f172a',
+    border: `1px solid ${palette.selectBorder}`,
+    backgroundColor: palette.selectBg,
+    color: palette.selectText,
     fontSize: '12px',
     fontWeight: 600,
   };
@@ -136,8 +187,8 @@ export function ChordEditorToolbar({
         gap: '8px',
         padding: '10px 12px',
         borderRadius: '12px',
-        border: '1px solid #e2e8f0',
-        backgroundColor: '#f8fafc',
+        border: `1px solid ${palette.containerBorder}`,
+        backgroundColor: palette.containerBg,
       }}
     >
       <div
@@ -150,7 +201,7 @@ export function ChordEditorToolbar({
         }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '2px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, color: palette.label, marginRight: '2px' }}>
             Acorde
           </span>
           <select
@@ -213,7 +264,7 @@ export function ChordEditorToolbar({
             type="button"
             onClick={handleUndo}
             disabled={undoCount === 0}
-            style={{ ...chipStyle, opacity: undoCount === 0 ? 0.45 : 1 }}
+            style={{ ...chipStyle, opacity: undoCount === 0 ? 0.55 : 1 }}
           >
             Deshacer
           </button>
@@ -225,9 +276,9 @@ export function ChordEditorToolbar({
             onClick={clearAll}
             style={{
               ...chipStyle,
-              borderColor: '#fecaca',
-              backgroundColor: '#fef2f2',
-              color: '#b91c1c',
+              borderColor: palette.dangerBorder,
+              backgroundColor: palette.dangerBg,
+              color: palette.dangerText,
             }}
           >
             Limpiar
@@ -244,7 +295,7 @@ export function ChordEditorToolbar({
           paddingBottom: '2px',
         }}
       >
-        <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', flexShrink: 0 }}>
+        <span style={{ fontSize: '11px', fontWeight: 700, color: palette.label, flexShrink: 0 }}>
           {normalizedRoot}:
         </span>
         {scaleChords.map((ch) => (
@@ -257,7 +308,7 @@ export function ChordEditorToolbar({
           style={{
             width: '1px',
             height: '16px',
-            backgroundColor: '#cbd5e1',
+            backgroundColor: palette.divider,
             margin: '0 4px',
             flexShrink: 0,
           }}
