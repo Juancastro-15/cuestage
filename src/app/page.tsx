@@ -320,6 +320,7 @@ export default function CueStageHomePage() {
   const [items, setItems] = useState<SetlistItemView[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number>(0);
   const [songs, setSongs] = useState<SongRecord[]>([]);
+  const [libraryRefreshKey, setLibraryRefreshKey] = useState<number>(0);
 
   // Refs para evitar stale state al recargar o cambiar de grupo
   const selectedGroupIdRef = useRef<string>('');
@@ -376,6 +377,7 @@ export default function CueStageHomePage() {
 
   // Formulario crear / editar canción ChordPro
   const [editingSongId, setEditingSongId] = useState<string | null>(null);
+  const [syncToGlobalLibrary, setSyncToGlobalLibrary] = useState<boolean>(false);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
   const [newOriginalKey, setNewOriginalKey] = useState('G');
@@ -717,6 +719,9 @@ export default function CueStageHomePage() {
     result?: { publishedImmediately?: boolean }
   ) {
     markSongAsSubmittedToLibrary(songId);
+    if (result?.publishedImmediately) {
+      setLibraryRefreshKey((k) => k + 1);
+    }
     setStatusMessage(
       result?.publishedImmediately
         ? 'Canción publicada de inmediato en la Biblioteca Global'
@@ -1665,6 +1670,7 @@ export default function CueStageHomePage() {
     setNewOriginalKey(song.original_key);
     setNewBpm(song.bpm ? String(song.bpm) : '');
     setNewChordPro(song.content_chordpro);
+    setSyncToGlobalLibrary(user?.role === 'director' && Boolean(song.source_global_song_id));
     setShowNewSongForm(true);
     setSongsSubTab('repertorio');
     setActiveNav('canciones');
@@ -1672,6 +1678,7 @@ export default function CueStageHomePage() {
 
   function resetSongForm() {
     setEditingSongId(null);
+    setSyncToGlobalLibrary(false);
     setNewTitle('');
     setNewArtist('');
     setNewOriginalKey('G');
@@ -1694,7 +1701,7 @@ export default function CueStageHomePage() {
       const fallbackTitle = file.name.replace(/\.(cho|chordpro|pro|txt)$/i, '');
       const parsedKey = keyMatch?.[1]?.trim();
 
-      setEditingSongId(null);
+      resetSongForm();
       setNewTitle((titleMatch?.[1]?.trim() || fallbackTitle).slice(0, 180));
       setNewArtist(artistMatch?.[1]?.trim()?.slice(0, 140) ?? '');
       if (parsedKey && MUSICAL_KEYS.includes(parsedKey)) {
@@ -1738,7 +1745,7 @@ export default function CueStageHomePage() {
         chordpro: string;
       };
 
-      setEditingSongId(null);
+      resetSongForm();
       setNewTitle((song.title || file.name.replace(/\.pdf$/i, '')).slice(0, 180));
       setNewArtist((song.artist || '').slice(0, 140));
       if (song.originalKey && MUSICAL_KEYS.includes(song.originalKey)) {
@@ -1762,6 +1769,7 @@ export default function CueStageHomePage() {
     if (!newTitle.trim() || !newChordPro.trim() || !canManageSongs || !selectedGroupId) return;
 
     if (editingSongId) {
+      const shouldSyncGlobal = user?.role === 'director' && syncToGlobalLibrary;
       const res = await fetch(`/api/songs/${editingSongId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1771,12 +1779,23 @@ export default function CueStageHomePage() {
           original_key: newOriginalKey,
           bpm: newBpm ? Number(newBpm) : null,
           content_chordpro: newChordPro,
+          sync_global: shouldSyncGlobal,
         }),
       });
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
         resetSongForm();
         setShowNewSongForm(false);
-        setStatusMessage('Canción actualizada en el repertorio');
+        if (data?.syncedGlobal) {
+          setLibraryRefreshKey((k) => k + 1);
+          setStatusMessage('Canción actualizada en el repertorio y en la Biblioteca Global');
+        } else if (shouldSyncGlobal) {
+          setStatusMessage(
+            'Canción actualizada en el repertorio (no se encontró coincidencia en Biblioteca Global)'
+          );
+        } else {
+          setStatusMessage('Canción actualizada en el repertorio');
+        }
         await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
       }
       return;
@@ -3980,6 +3999,7 @@ export default function CueStageHomePage() {
 
                   {selectedGroupId && (
                     <LibraryModal
+                      key={`${selectedGroupId}-${libraryRefreshKey}`}
                       groupId={selectedGroupId}
                       isDirector={canManageSongs}
                       setlists={setlists.map((sl) => ({ id: sl.id, name: sl.name, service_date: sl.event_date }))}
@@ -4035,6 +4055,7 @@ export default function CueStageHomePage() {
                 <section style={{ ...palette.cardStyle, padding: '20px' }}>
                   <LibraryReviewQueue
                     onApproved={async () => {
+                      setLibraryRefreshKey((k) => k + 1);
                       setStatusMessage('Canción aprobada y publicada en Biblioteca Global');
                       if (selectedGroupId) {
                         await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
@@ -4079,21 +4100,44 @@ export default function CueStageHomePage() {
                       />
 
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                        <button
-                          type="submit"
-                          style={{
-                            backgroundColor: '#4f46e5',
-                            color: '#ffffff',
-                            border: 'none',
-                            padding: '10px 16px',
-                            borderRadius: '9px',
-                            fontWeight: 700,
-                            fontSize: '13px',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
-                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                          <button
+                            type="submit"
+                            style={{
+                              backgroundColor: '#4f46e5',
+                              color: '#ffffff',
+                              border: 'none',
+                              padding: '10px 16px',
+                              borderRadius: '9px',
+                              fontWeight: 700,
+                              fontSize: '13px',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
+                          </button>
+
+                          {editingSongId && user?.role === 'director' && (
+                            <label
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '13px',
+                                fontWeight: 600,
+                                color: palette.textMuted,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={syncToGlobalLibrary}
+                                onChange={(e) => setSyncToGlobalLibrary(e.target.checked)}
+                              />
+                              Actualizar también en Biblioteca Global
+                            </label>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => setShowSongPreview((v) => !v)}

@@ -12,6 +12,7 @@ const patchSongSchema = z.object({
   bpm: z.number().int().min(1).max(299).nullable().optional(),
   content_chordpro: z.string().min(1).optional(),
   general_notes: z.string().nullable().optional(),
+  sync_global: z.boolean().optional(),
 });
 
 export async function PATCH(
@@ -35,9 +36,10 @@ export async function PATCH(
       return NextResponse.json({ error: 'Canción no encontrada' }, { status: 404 });
     }
 
+    let groupRole: string | null = null;
     if (current.group_id) {
-      const role = await getGroupMemberRole(String(current.group_id), user.id);
-      if (!role || !hasGroupPermission(role, 'add_edit_song')) {
+      groupRole = await getGroupMemberRole(String(current.group_id), user.id);
+      if (!groupRole || !hasGroupPermission(groupRole, 'add_edit_song')) {
         return NextResponse.json(
           { error: 'No tienes permiso para editar canciones' },
           { status: 403 }
@@ -57,20 +59,107 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+    const nextTitle = d.title ?? current.title;
+    const nextArtist = d.artist !== undefined ? d.artist : current.artist;
+    const nextKey = d.original_key ?? current.original_key;
+    const nextBpm = d.bpm !== undefined ? d.bpm : current.bpm;
+    const nextChordPro = d.content_chordpro ?? current.content_chordpro;
+    const nextNotes = d.general_notes !== undefined ? d.general_notes : current.general_notes;
+
     const [updated] = await sql`
       UPDATE songs
       SET
-        title = ${d.title ?? current.title},
-        artist = ${d.artist !== undefined ? d.artist : current.artist},
-        original_key = ${d.original_key ?? current.original_key},
-        bpm = ${d.bpm !== undefined ? d.bpm : current.bpm},
-        content_chordpro = ${d.content_chordpro ?? current.content_chordpro},
-        general_notes = ${d.general_notes !== undefined ? d.general_notes : current.general_notes}
+        title = ${nextTitle},
+        artist = ${nextArtist},
+        original_key = ${nextKey},
+        bpm = ${nextBpm},
+        content_chordpro = ${nextChordPro},
+        general_notes = ${nextNotes}
       WHERE id = ${id}
       RETURNING *
     `;
 
-    return NextResponse.json({ song: updated });
+    let syncedGlobal = false;
+    let globalSongId: string | null = null;
+
+    const canSyncGlobal = user.role === 'director';
+    const shouldSyncGlobal = Boolean(d.sync_global) && canSyncGlobal;
+
+    if (shouldSyncGlobal) {
+      if (!current.group_id) {
+        syncedGlobal = true;
+        globalSongId = String(updated.id);
+      } else {
+        const currentRow = current as Record<string, unknown>;
+        const linkedId =
+          currentRow.source_global_song_id ??
+          currentRow.source_song_id ??
+          currentRow.global_song_id ??
+          null;
+
+        if (linkedId) {
+          const [globalUpdated] = await sql`
+            UPDATE songs
+            SET
+              title = ${nextTitle},
+              artist = ${nextArtist},
+              original_key = ${nextKey},
+              bpm = ${nextBpm},
+              content_chordpro = ${nextChordPro},
+              general_notes = ${nextNotes}
+            WHERE id = ${String(linkedId)}
+              AND group_id IS NULL
+            RETURNING id
+          `;
+          if (globalUpdated) {
+            syncedGlobal = true;
+            globalSongId = String(globalUpdated.id);
+          }
+        }
+
+        if (!syncedGlobal) {
+          const currentTitle = String(current.title ?? '').trim().toLowerCase();
+          const currentArtist = String(current.artist ?? '').trim().toLowerCase();
+
+          const candidates = await sql`
+            SELECT id, title, artist
+            FROM songs
+            WHERE group_id IS NULL
+              AND lower(trim(title)) = ${currentTitle}
+          `;
+
+          const exactMatch = candidates.find(
+            (row) => String(row.artist ?? '').trim().toLowerCase() === currentArtist
+          );
+
+          if (exactMatch) {
+            const [globalUpdated] = await sql`
+              UPDATE songs
+              SET
+                title = ${nextTitle},
+                artist = ${nextArtist},
+                original_key = ${nextKey},
+                bpm = ${nextBpm},
+                content_chordpro = ${nextChordPro},
+                general_notes = ${nextNotes}
+              WHERE id = ${String(exactMatch.id)}
+                AND group_id IS NULL
+              RETURNING id
+            `;
+            if (globalUpdated) {
+              syncedGlobal = true;
+              globalSongId = String(globalUpdated.id);
+            }
+          }
+        }
+      }
+    }
+
+    return NextResponse.json({
+      song: updated,
+      syncedGlobal,
+      globalSongId,
+    });
   } catch (error) {
     console.error('PATCH /api/songs/[id]:', error);
     return NextResponse.json({ error: 'Error al actualizar la canción' }, { status: 500 });
