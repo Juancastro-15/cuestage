@@ -85,6 +85,7 @@ export async function PATCH(
     const normalizedMemberRole = String(memberRole ?? '').trim().toLowerCase();
     const canSyncGlobal =
       normalizedUserRole === 'director' ||
+      normalizedMemberRole === 'propietario' ||
       normalizedMemberRole === 'administrador' ||
       normalizedMemberRole === 'director' ||
       normalizedMemberRole === 'admin' ||
@@ -177,7 +178,6 @@ export async function PATCH(
       syncedGlobal,
       globalSongId,
       syncReason,
-      debugRole: { userRole: user.role, memberRole },
     });
   } catch (error) {
     console.error('PATCH /api/songs/[id]:', error);
