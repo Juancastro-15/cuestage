@@ -1,5 +1,5 @@
-const SHARP_SCALE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
-const FLAT_SCALE  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
+export const SHARP_SCALE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
+export const FLAT_SCALE  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0, 'B#': 0,
@@ -33,13 +33,14 @@ export function getSemitoneDiff(fromKey: string, toKey: string): number {
   return (diff + 12) % 12;
 }
 
-function prefersFlats(targetKey: string): boolean {
+export function prefersFlats(targetKey: string): boolean {
   const clean = targetKey.trim();
   if (clean.includes('b')) return true;
   return ['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb', 'Dm', 'Gm', 'Cm', 'Fm', 'Bbm'].includes(clean);
 }
 
 export function transposeNote(note: string, semitones: number, useFlats = false): string {
+  if (!note) return note;
   const normalized = note[0].toUpperCase() + note.slice(1);
   const current = NOTE_TO_SEMITONE[normalized];
   if (current === undefined) return note;

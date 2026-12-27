@@ -1,6 +1,14 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FLAT_SCALE,
+  getSemitoneDiff,
+  keyToSemitone,
+  prefersFlats,
+  SHARP_SCALE,
+  transposeChord,
+} from '@/lib/transpose'; // Ajusta la ruta si tu helper está en otra carpeta
 
 interface ChordEditorToolbarProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -9,7 +17,9 @@ interface ChordEditorToolbarProps {
   originalKey: string;
 }
 
-const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const ROOTS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
+const BASE_G_CHORDS = ['G', 'Am', 'Bm', 'C', 'D', 'Em7', 'D/F#'];
+
 const QUALITIES = [
   { label: 'Mayor', suffix: '' },
   { label: 'Menor', suffix: 'm' },
@@ -19,16 +29,8 @@ const QUALITIES = [
   { label: 'sus2', suffix: 'sus2' },
   { label: 'sus4', suffix: 'sus4' },
 ];
-const SECTIONS = ['[Intro]', '[Verso]', '[Pre-Coro]', '[Coro]', '[Puente]'];
 
-const SCALE_CHORDS: Record<string, string[]> = {
-  C: ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'G/B'],
-  G: ['G', 'Am', 'Bm', 'C', 'D', 'Em7', 'D/F#'],
-  D: ['D', 'Em', 'F#m', 'G', 'A', 'Bm7', 'A/C#'],
-  A: ['A', 'Bm', 'C#m', 'D', 'E', 'F#m7', 'E/G#'],
-  E: ['E', 'F#m', 'G#m', 'A', 'B', 'C#m7', 'B/D#'],
-  F: ['F', 'Gm', 'Am', 'Bb', 'C', 'Dm7', 'C/E'],
-};
+const SECTIONS = ['[Intro]', '[Verso]', '[Pre-Coro]', '[Coro]', '[Puente]'];
 
 export function ChordEditorToolbar({
   textareaRef,
@@ -36,25 +38,45 @@ export function ChordEditorToolbar({
   onChange,
   originalKey,
 }: ChordEditorToolbarProps) {
-  const [root, setRoot] = useState<string>(ROOTS.includes(originalKey) ? originalKey : 'G');
+  const normalizedRoot = useMemo(() => {
+    const raw = (originalKey || 'G').trim();
+    const idx = keyToSemitone(raw);
+    const useFlats =
+      raw.includes('b') || ['F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb'].includes(raw);
+    const scale = useFlats ? FLAT_SCALE : SHARP_SCALE;
+    return scale[idx];
+  }, [originalKey]);
+
+  const [root, setRoot] = useState<string>(normalizedRoot);
   const [qualitySuffix, setQualitySuffix] = useState<string>('');
   const [bassNote, setBassNote] = useState<string>('');
+  const [undoCount, setUndoCount] = useState<number>(0);
   const historyRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    setRoot(normalizedRoot);
+  }, [normalizedRoot]);
 
   const builtChord = useMemo(() => {
     const base = `${root}${qualitySuffix}`;
     return bassNote ? `${base}/${bassNote}` : base;
   }, [root, qualitySuffix, bassNote]);
 
-  const scaleChords = SCALE_CHORDS[originalKey] ?? SCALE_CHORDS.G;
+  const scaleChords = useMemo(() => {
+    const semitones = getSemitoneDiff('G', normalizedRoot);
+    const useFlats = prefersFlats(normalizedRoot);
+    return BASE_G_CHORDS.map((ch) => transposeChord(ch, semitones, useFlats));
+  }, [normalizedRoot]);
 
   function pushAndSet(next: string) {
     historyRef.current = [...historyRef.current.slice(-24), value];
+    setUndoCount(historyRef.current.length);
     onChange(next);
   }
 
   function handleUndo() {
     const prev = historyRef.current.pop();
+    setUndoCount(historyRef.current.length);
     if (prev !== undefined) onChange(prev);
   }
 
@@ -118,26 +140,54 @@ export function ChordEditorToolbar({
         backgroundColor: '#f8fafc',
       }}
     >
-      {/* Fila 1: Constructor de acorde + acciones */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', justifyContent: 'space-between' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: '6px',
+          justifyContent: 'space-between',
+        }}
+      >
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
           <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', marginRight: '2px' }}>
             Acorde
           </span>
-          <select value={root} onChange={(e) => setRoot(e.target.value)} style={selectStyle} aria-label="Nota raíz">
+          <select
+            value={root}
+            onChange={(e) => setRoot(e.target.value)}
+            style={selectStyle}
+            aria-label="Nota raíz"
+          >
             {ROOTS.map((r) => (
-              <option key={r} value={r}>{r}</option>
+              <option key={r} value={r}>
+                {r}
+              </option>
             ))}
           </select>
-          <select value={qualitySuffix} onChange={(e) => setQualitySuffix(e.target.value)} style={selectStyle} aria-label="Calidad">
+          <select
+            value={qualitySuffix}
+            onChange={(e) => setQualitySuffix(e.target.value)}
+            style={selectStyle}
+            aria-label="Calidad"
+          >
             {QUALITIES.map((q) => (
-              <option key={q.label} value={q.suffix}>{q.label}</option>
+              <option key={q.label} value={q.suffix}>
+                {q.label}
+              </option>
             ))}
           </select>
-          <select value={bassNote} onChange={(e) => setBassNote(e.target.value)} style={selectStyle} aria-label="Bajo">
+          <select
+            value={bassNote}
+            onChange={(e) => setBassNote(e.target.value)}
+            style={selectStyle}
+            aria-label="Bajo"
+          >
             <option value="">Sin bajo</option>
             {ROOTS.map((r) => (
-              <option key={r} value={r}>/{r}</option>
+              <option key={r} value={r}>
+                /{r}
+              </option>
             ))}
           </select>
           <button
@@ -159,7 +209,12 @@ export function ChordEditorToolbar({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <button type="button" onClick={handleUndo} disabled={historyRef.current.length === 0} style={{ ...chipStyle, opacity: historyRef.current.length === 0 ? 0.45 : 1 }}>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoCount === 0}
+            style={{ ...chipStyle, opacity: undoCount === 0 ? 0.45 : 1 }}
+          >
             Deshacer
           </button>
           <button type="button" onClick={stripChords} style={chipStyle}>
@@ -168,14 +223,18 @@ export function ChordEditorToolbar({
           <button
             type="button"
             onClick={clearAll}
-            style={{ ...chipStyle, borderColor: '#fecaca', backgroundColor: '#fef2f2', color: '#b91c1c' }}
+            style={{
+              ...chipStyle,
+              borderColor: '#fecaca',
+              backgroundColor: '#fef2f2',
+              color: '#b91c1c',
+            }}
           >
             Limpiar
           </button>
         </div>
       </div>
 
-      {/* Fila 2: Escala y secciones en tira compacta */}
       <div
         style={{
           display: 'flex',
@@ -186,7 +245,7 @@ export function ChordEditorToolbar({
         }}
       >
         <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', flexShrink: 0 }}>
-          {originalKey}:
+          {normalizedRoot}:
         </span>
         {scaleChords.map((ch) => (
           <button key={ch} type="button" onClick={() => insertAtCursor(`[${ch}]`)} style={chipStyle}>
@@ -194,7 +253,15 @@ export function ChordEditorToolbar({
           </button>
         ))}
 
-        <span style={{ width: '1px', height: '16px', backgroundColor: '#cbd5e1', margin: '0 4px', flexShrink: 0 }} />
+        <span
+          style={{
+            width: '1px',
+            height: '16px',
+            backgroundColor: '#cbd5e1',
+            margin: '0 4px',
+            flexShrink: 0,
+          }}
+        />
 
         {SECTIONS.map((sec) => (
           <button key={sec} type="button" onClick={() => insertAtCursor(`${sec}\n`)} style={chipStyle}>
