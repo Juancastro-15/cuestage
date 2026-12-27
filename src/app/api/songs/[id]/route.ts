@@ -36,9 +36,10 @@ export async function PATCH(
       return NextResponse.json({ error: 'Canción no encontrada' }, { status: 404 });
     }
 
+    let memberRole: string | null = null;
     if (current.group_id) {
-      const role = await getGroupMemberRole(String(current.group_id), user.id);
-      if (!role || !hasGroupPermission(role, 'add_edit_song')) {
+      memberRole = await getGroupMemberRole(String(current.group_id), user.id);
+      if (!memberRole || !hasGroupPermission(memberRole as never, 'add_edit_song')) {
         return NextResponse.json(
           { error: 'No tienes permiso para editar canciones' },
           { status: 403 }
@@ -80,6 +81,15 @@ export async function PATCH(
       RETURNING *
     `;
 
+    const normalizedUserRole = String(user.role ?? '').trim().toLowerCase();
+    const normalizedMemberRole = String(memberRole ?? '').trim().toLowerCase();
+    const canSyncGlobal =
+      normalizedUserRole === 'director' ||
+      normalizedMemberRole === 'administrador' ||
+      normalizedMemberRole === 'director' ||
+      normalizedMemberRole === 'admin' ||
+      normalizedMemberRole === 'owner';
+
     let syncedGlobal = false;
     let globalSongId: string | null = null;
     let syncReason:
@@ -87,9 +97,10 @@ export async function PATCH(
       | 'matched'
       | 'not_director'
       | 'not_found'
-      | 'global_song' = user.role === 'director' ? 'not_found' : 'not_director';
+      | 'global_song' = canSyncGlobal ? 'not_found' : 'not_director';
 
-    const shouldSyncGlobal = Boolean(d.sync_global) && user.role === 'director';
+    const shouldSyncGlobal = Boolean(d.sync_global) && canSyncGlobal;
+
     if (shouldSyncGlobal) {
       if (!current.group_id) {
         syncedGlobal = true;
