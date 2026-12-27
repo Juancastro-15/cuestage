@@ -9,6 +9,7 @@ import {
 } from '@/components/BlockAvailabilityModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import { CueStageBrandMark } from '@/components/CueStageBrandMark';
 import {
   EventBuilderView,
   type EventDraftPayload,
@@ -185,35 +186,6 @@ const DEFAULT_EVENT_META: EventMeta = {
   slots: [],
 };
 
-function CueStageBrandMark({ dark }: { dark: boolean }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-      <svg width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-        <rect width="36" height="36" rx="10" fill="#2563eb" />
-        <path
-          d="M11 24.5V12.2L24.5 9.5V21.5"
-          stroke="#ffffff"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="9.5" cy="24.5" r="3" fill="#ffffff" />
-        <circle cx="23" cy="21.5" r="3" fill="#f59e0b" />
-      </svg>
-      <span
-        style={{
-          fontSize: '19px',
-          fontWeight: 800,
-          letterSpacing: '-0.03em',
-          color: dark ? '#f8fafc' : '#0f172a',
-          lineHeight: 1,
-        }}
-      >
-        CueStage
-      </span>
-    </span>
-  );
-}
 
 function getThemePalette(theme: ResolvedTheme) {
   const isDark = theme === 'dark';
