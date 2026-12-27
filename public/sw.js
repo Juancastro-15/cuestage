@@ -1,5 +1,6 @@
-const CACHE_NAME = 'cuestage-static-v3';
+const CACHE_NAME = 'cuestage-static-v4';
 const STATIC_ASSETS = [
+  '/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
@@ -75,6 +76,7 @@ self.addEventListener('fetch', (event) => {
 
   // Archivos estáticos e íconos: cache-first con respaldo de red y catch seguro
   if (
+    url.pathname === '/icon.svg' ||
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/_next/static/')
   ) {
@@ -116,8 +118,8 @@ self.addEventListener('fetch', (event) => {
                   body {
                     margin: 0;
                     font-family: system-ui, -apple-system, sans-serif;
-                    background: #f8fafc;
-                    color: #0f172a;
+                    background: #090d16;
+                    color: #f8fafc;
                     display: grid;
                     place-items: center;
                     min-height: 100vh;
@@ -125,22 +127,23 @@ self.addEventListener('fetch', (event) => {
                   }
                   .card {
                     max-width: 420px;
-                    background: #ffffff;
-                    border: 1px solid #e2e8f0;
+                    background: #111827;
+                    border: 1px solid #1f2937;
                     border-radius: 16px;
                     padding: 24px;
                     text-align: center;
-                    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+                    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
                   }
                   h1 { margin: 0 0 8px; font-size: 1.25rem; }
-                  p { margin: 0 0 18px; color: #475569; line-height: 1.5; }
+                  p { margin: 0 0 18px; color: #94a3b8; line-height: 1.5; }
                   button {
-                    background: #0f172a;
+                    background: #2563eb;
                     color: #ffffff;
                     border: 0;
                     border-radius: 10px;
                     padding: 10px 16px;
                     font-size: 0.95rem;
+                    font-weight: 700;
                     cursor: pointer;
                   }
                 </style>
