@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cuestage-static-v2';
+const CACHE_NAME = 'cuestage-static-v3';
 const STATIC_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -9,7 +9,11 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then((cache) =>
+        Promise.allSettled(
+          STATIC_ASSETS.map((asset) => cache.add(asset).catch(() => null))
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -47,37 +51,50 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Manifest: siempre red primero con respaldo en caché
+  // Manifest: red primero, respaldo en caché y fallback limpio si no existe
   if (url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
           }
           return response;
         })
-        .catch(() => caches.match(request))
+        .catch(async () => {
+          const cached = await caches.match(request).catch(() => null);
+          return cached || Response.error();
+        })
     );
     return;
   }
 
-  // Archivos estáticos e íconos: cache-first con respaldo de red
+  // Archivos estáticos e íconos: cache-first con respaldo de red y catch seguro
   if (
     url.pathname.startsWith('/icons/') ||
     url.pathname.startsWith('/_next/static/')
   ) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request).then(async (cached) => {
         if (cached) return cached;
-        return fetch(request).then((response) => {
+        try {
+          const response = await fetch(request);
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
           }
           return response;
-        });
+        } catch {
+          const fallback = await caches.match(request).catch(() => null);
+          return fallback || Response.error();
+        }
       })
     );
     return;
