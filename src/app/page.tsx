@@ -679,13 +679,17 @@ export default function CueStageHomePage() {
     }));
   }
 
-  const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
+const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
   const canInviteMembers = hasGroupPermission(effectiveRole, 'invite_members');
   const canAssignAdmin = hasGroupPermission(effectiveRole, 'assign_admin');
   const canRemoveMembers = hasGroupPermission(effectiveRole, 'remove_members');
   const canManageGroup = canInviteMembers || canAssignAdmin || canRemoveMembers;
   const canManageEvents = hasGroupPermission(effectiveRole, 'edit_repertoire');
   const canManageSongs = hasGroupPermission(effectiveRole, 'add_edit_song');
+  const canSyncGlobal =
+    (user?.role as string | undefined) === 'director' ||
+    effectiveRole === 'propietario' ||
+    effectiveRole === 'administrador';
 
   const normalizeSongSignature = (
     s: Pick<SongRecord, 'title' | 'artist' | 'original_key'>
@@ -1670,7 +1674,7 @@ export default function CueStageHomePage() {
     setNewOriginalKey(song.original_key);
     setNewBpm(song.bpm ? String(song.bpm) : '');
     setNewChordPro(song.content_chordpro);
-    setSyncToGlobalLibrary(user?.role === 'director' && Boolean(song.source_global_song_id));
+    setSyncToGlobalLibrary(canSyncGlobal && Boolean(song.source_global_song_id));
     setShowNewSongForm(true);
     setSongsSubTab('repertorio');
     setActiveNav('canciones');
@@ -1769,7 +1773,7 @@ export default function CueStageHomePage() {
     if (!newTitle.trim() || !newChordPro.trim() || !canManageSongs || !selectedGroupId) return;
 
     if (editingSongId) {
-      const shouldSyncGlobal = user?.role === 'director' && syncToGlobalLibrary;
+      const shouldSyncGlobal = canSyncGlobal && syncToGlobalLibrary;
       const res = await fetch(`/api/songs/${editingSongId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -4117,7 +4121,7 @@ export default function CueStageHomePage() {
                             {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
                           </button>
 
-                          {editingSongId && user?.role === 'director' && (
+                          {editingSongId && canSyncGlobal && (
                             <label
                               style={{
                                 display: 'inline-flex',

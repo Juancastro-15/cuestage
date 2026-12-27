@@ -6,7 +6,7 @@ import { getSessionUser } from '@/lib/auth';
 import { isLibraryReviewer } from '@/lib/library-reviewer';
 
 const ALLOWED_STATUSES = new Set(['pending', 'approved', 'rejected', 'all']);
-const DIRECTOR_ROLES = new Set(['director', 'propietario', 'administrador']);
+const HIGH_GROUP_ROLES = new Set(['propietario', 'administrador']);
 
 const createSubmissionSchema = z.object({
   groupId: z.string().min(1),
@@ -25,9 +25,19 @@ function normalizeTags(tags?: string[]): string[] {
   );
 }
 
-function isDirectAdminPublisher(email?: string | null): boolean {
-  const normalized = (email ?? '').trim().toLowerCase();
-  return normalized === 'admin@cuestage.com' || isLibraryReviewer(normalized);
+function canPublishDirectlyToLibrary(
+  user: { email?: string | null; role?: string | null },
+  memberRole: string
+): boolean {
+  const email = (user.email ?? '').trim().toLowerCase();
+  const userRole = String(user.role ?? '').trim().toLowerCase();
+
+  return (
+    email === 'admin@cuestage.com' ||
+    isLibraryReviewer(email) ||
+    userRole === 'director' ||
+    HIGH_GROUP_ROLES.has(memberRole)
+  );
 }
 
 function getPgErrorCode(error: unknown): string | undefined {
@@ -55,20 +65,22 @@ export async function POST(request: NextRequest) {
     }
 
     const { groupId, songId, tags } = parsed.data;
-    const directPublish = isDirectAdminPublisher(user.email);
 
     const [membership] = await sql`
       SELECT role FROM group_members
       WHERE group_id::text = ${groupId}::text AND user_id::text = ${user.id}::text
       LIMIT 1
     `;
-    const memberRole = String(membership?.role ?? '').toLowerCase();
-    if (!DIRECTOR_ROLES.has(memberRole) && !directPublish) {
+    const reviewer = isLibraryReviewer(user.email);
+    if (!membership && !reviewer) {
       return NextResponse.json(
-        { error: 'Solo un director puede proponer canciones a la biblioteca global' },
+        { error: 'No perteneces a este grupo' },
         { status: 403 }
       );
     }
+
+    const memberRole = String(membership?.role ?? '').trim().toLowerCase();
+    const directPublish = canPublishDirectlyToLibrary(user, memberRole);
 
     const [song] = await sql`
       SELECT * FROM songs
@@ -174,13 +186,15 @@ export async function POST(request: NextRequest) {
           }
         }
       } else if (normalizedTags.length > 0) {
-        const currentTags = Array.isArray(existingGlobal?.tags)
-          ? (existingGlobal.tags as string[])
-          : [];
-        const mergedTags = Array.from(new Set([...currentTags, ...normalizedTags]));
+        const currentTags = Array.from(
+          new Set([
+            ...(Array.isArray(existingGlobal?.tags) ? (existingGlobal.tags as string[]) : []),
+            ...normalizedTags,
+          ])
+        );
         await sql`
           UPDATE global_songs
-          SET tags = ${mergedTags}
+          SET tags = ${currentTags}
           WHERE id::text = ${globalSongId}::text
         `;
       }

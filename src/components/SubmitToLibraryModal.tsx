@@ -26,6 +26,7 @@ interface SubmitToLibraryModalProps {
   song: SubmittableSong;
   theme?: 'light' | 'dark' | 'system';
   open?: boolean;
+  canPublishDirectly?: boolean;
   onClose?: () => void;
   onSubmitted?: (result?: SubmitToLibraryResult) => Promise<void> | void;
 }
@@ -35,6 +36,7 @@ export function SubmitToLibraryModal({
   song,
   theme = 'light',
   open: controlledOpen,
+  canPublishDirectly = false,
   onClose,
   onSubmitted,
 }: SubmitToLibraryModalProps) {
@@ -78,7 +80,10 @@ export function SubmitToLibraryModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      clearCloseTimer();
+      return;
+    }
     setError(null);
     setSuccess(null);
     setRightsConfirmed(false);
@@ -160,19 +165,19 @@ export function SubmitToLibraryModal({
       );
       await onSubmitted?.(result);
 
-      if (isControlled && onClose) {
-        clearCloseTimer();
-        closeTimerRef.current = window.setTimeout(() => {
-          closeTimerRef.current = null;
-          onClose();
-        }, 1200);
-      }
+      clearCloseTimer();
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setOpenState(false);
+      }, 1200);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al enviar el aporte');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const submitLabel = canPublishDirectly ? 'Publicar en biblioteca' : 'Enviar a revisión';
 
   const modal = open ? (
     <div
@@ -230,9 +235,10 @@ export function SubmitToLibraryModal({
             lineHeight: 1.45,
           }}
         >
-          <strong>Derechos y privacidad:</strong> se enviará un snapshot del ChordPro sin datos
-          privados ni señales internas de tu grupo. Confirma que cuentas con permiso para
-          compartir este arreglo.
+          <strong>Derechos y privacidad:</strong>{' '}
+          {canPublishDirectly
+            ? 'Tu rol permite publicar este arreglo directamente en la Biblioteca Global sin pasar por cola de revisión.'
+            : 'Se enviará un snapshot del ChordPro sin datos privados ni señales internas de tu grupo para revisión. Confirma que cuentas con permiso para compartir este arreglo.'}
         </div>
 
         <div>
@@ -315,7 +321,7 @@ export function SubmitToLibraryModal({
               cursor: submitting || Boolean(success) ? 'not-allowed' : 'pointer',
             }}
           >
-            {submitting ? 'Enviando...' : success ? 'Listo' : 'Enviar a revisión'}
+            {submitting ? 'Enviando...' : success ? 'Listo' : submitLabel}
           </button>
         </div>
       </form>
@@ -339,7 +345,7 @@ export function SubmitToLibraryModal({
             cursor: 'pointer',
           }}
         >
-          Aportar a biblioteca
+          {submitLabel}
         </button>
       )}
       {mounted && modal ? createPortal(modal, document.body) : null}

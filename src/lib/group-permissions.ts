@@ -149,9 +149,9 @@ export const ROLE_PERMISSIONS: Record<PermissionKey, Record<GroupRole, boolean>>
   share_song_library: {
     propietario: true,
     administrador: true,
-    editor: false,
-    programador: false,
-    miembro: false,
+    editor: true,
+    programador: true,
+    miembro: true,
   },
   delete_song: {
     propietario: true,
@@ -194,7 +194,7 @@ export const PERMISSION_SECTIONS: Array<{
       { key: 'delete_files', label: 'Eliminar Archivos' },
       { key: 'add_edit_song', label: 'Añadir y editar canción' },
       { key: 'song_details', label: 'Detalles de la canción' },
-      { key: 'share_song_library', label: 'Compartir biblioteca de canciones' },
+      { key: 'share_song_library', label: 'Aportar / compartir en biblioteca' },
       { key: 'delete_song', label: 'Eliminar canción' },
     ],
   },
