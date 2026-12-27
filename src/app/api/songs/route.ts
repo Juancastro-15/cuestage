@@ -5,15 +5,24 @@ import { getSessionUser } from '@/lib/auth';
 import { getGroupMemberRole } from '@/lib/group-auth';
 import { hasGroupPermission } from '@/lib/group-permissions';
 
+export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
+};
+
 const createSongSchema = z.object({
-  title: z.string().min(1).max(180),
-  artist: z.string().max(140).nullable().optional(),
-  original_key: z.string().min(1).max(10).default('C'),
+  title: z.string().trim().min(1).max(180),
+  artist: z.string().trim().max(140).nullable().optional(),
+  original_key: z.string().trim().min(1).max(10).default('C'),
   bpm: z.number().int().min(1).max(299).nullable().optional(),
-  time_signature: z.string().min(1).max(10).default('4/4'),
+  time_signature: z.string().trim().min(1).max(10).default('4/4'),
   content_chordpro: z.string().min(1),
   general_notes: z.string().nullable().optional(),
   group_id: z.string().uuid().optional(),
+  source_global_song_id: z.string().trim().min(1).max(120).nullable().optional(),
 });
 
 type SongRow = Record<string, unknown> & {
@@ -98,7 +107,10 @@ export async function GET(request: NextRequest) {
   try {
     const user = await getSessionUser();
     if (!user) {
-      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+      return NextResponse.json(
+        { error: 'No autenticado' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
     }
 
     const rawQ = request.nextUrl.searchParams.get('q')?.trim();
@@ -110,7 +122,7 @@ export async function GET(request: NextRequest) {
       if (!role) {
         return NextResponse.json(
           { error: 'No perteneces a este grupo' },
-          { status: 403 }
+          { status: 403, headers: NO_STORE_HEADERS }
         );
       }
 
@@ -142,11 +154,14 @@ export async function GET(request: NextRequest) {
         .filter((s) => Boolean(s.is_favorite))
         .map((s) => String(s.id));
 
-      return NextResponse.json({
-        songs,
-        favorite_song_ids: favoriteSongIds,
-        submitted_song_ids: submittedSongIds,
-      });
+      return NextResponse.json(
+        {
+          songs,
+          favorite_song_ids: favoriteSongIds,
+          submitted_song_ids: submittedSongIds,
+        },
+        { headers: NO_STORE_HEADERS }
+      );
     }
 
     const songs = (q
@@ -179,14 +194,20 @@ export async function GET(request: NextRequest) {
       .filter((s) => Boolean(s.is_favorite))
       .map((s) => String(s.id));
 
-    return NextResponse.json({
-      songs,
-      favorite_song_ids: favoriteSongIds,
-      submitted_song_ids: submittedSongIds,
-    });
+    return NextResponse.json(
+      {
+        songs,
+        favorite_song_ids: favoriteSongIds,
+        submitted_song_ids: submittedSongIds,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error) {
     console.error('GET /api/songs:', error);
-    return NextResponse.json({ error: 'Error al listar canciones' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Error al listar canciones' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -194,7 +215,10 @@ export async function POST(request: NextRequest) {
   try {
     const user = await getSessionUser();
     if (!user) {
-      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+      return NextResponse.json(
+        { error: 'No autenticado' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      );
     }
 
     const body = await request.json();
@@ -203,7 +227,7 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Datos inválidos', details: parsed.error.flatten() },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -226,7 +250,7 @@ export async function POST(request: NextRequest) {
     if (!targetGroupId) {
       return NextResponse.json(
         { error: 'No tienes permiso para agregar canciones en ningún grupo' },
-        { status: 403 }
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
@@ -234,13 +258,21 @@ export async function POST(request: NextRequest) {
     if (!role || !hasGroupPermission(role, 'add_edit_song')) {
       return NextResponse.json(
         { error: 'No tienes permiso para agregar canciones al repertorio' },
-        { status: 403 }
+        { status: 403, headers: NO_STORE_HEADERS }
       );
     }
 
     const [song] = await sql`
       INSERT INTO songs (
-        title, artist, original_key, bpm, time_signature, content_chordpro, general_notes, group_id
+        title,
+        artist,
+        original_key,
+        bpm,
+        time_signature,
+        content_chordpro,
+        general_notes,
+        group_id,
+        source_global_song_id
       )
       VALUES (
         ${d.title},
@@ -250,7 +282,8 @@ export async function POST(request: NextRequest) {
         ${d.time_signature},
         ${d.content_chordpro},
         ${d.general_notes ?? null},
-        ${targetGroupId}
+        ${targetGroupId},
+        ${d.source_global_song_id ?? null}
       )
       RETURNING *
     `;
@@ -264,10 +297,13 @@ export async function POST(request: NextRequest) {
           has_library_submission: false,
         },
       },
-      { status: 201 }
+      { status: 201, headers: NO_STORE_HEADERS }
     );
   } catch (error) {
     console.error('POST /api/songs:', error);
-    return NextResponse.json({ error: 'Error al crear canción' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Error al crear canción' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
