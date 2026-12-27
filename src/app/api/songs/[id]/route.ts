@@ -123,8 +123,7 @@ export async function PATCH(
               original_key = ${nextKey},
               bpm = ${nextBpm},
               content_chordpro = ${nextChordPro},
-              general_notes = ${nextNotes},
-              updated_at = NOW()
+              general_notes = ${nextNotes}
             WHERE id = ${String(linkedGlobalId)}
             RETURNING id
           `;
@@ -158,8 +157,7 @@ export async function PATCH(
                 original_key = ${nextKey},
                 bpm = ${nextBpm},
                 content_chordpro = ${nextChordPro},
-                general_notes = ${nextNotes},
-                updated_at = NOW()
+                general_notes = ${nextNotes}
               WHERE id = ${String(exactMatch.id)}
               RETURNING id
             `;
