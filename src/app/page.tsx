@@ -9,6 +9,11 @@ import {
 } from '@/components/BlockAvailabilityModal';
 import { ChordEditorToolbar } from '@/components/ChordEditorToolbar';
 import { ChordProRenderer } from '@/components/ChordProRenderer';
+import {
+  EventBuilderView,
+  type EventDraftPayload,
+  type EventParticipantSlot,
+} from '@/components/EventBuilderView';
 import { InviteMemberModal } from '@/components/InviteMemberModal';
 import { useAutoSync } from '@/hooks/useAutoSync';
 import { LibraryModal } from '@/components/LibraryModal';
@@ -89,6 +94,9 @@ interface EventMeta {
   status: EventStatus;
   reminders: string[];
   rehearsals: string[];
+  isDraft?: boolean;
+  coverUrl?: string | null;
+  slots?: EventParticipantSlot[];
 }
 
 interface SessionUser {
@@ -172,6 +180,9 @@ const DEFAULT_EVENT_META: EventMeta = {
   status: 'programado',
   reminders: [],
   rehearsals: [],
+  isDraft: false,
+  coverUrl: null,
+  slots: [],
 };
 
 function CueStageBrandMark({ dark }: { dark: boolean }) {
@@ -281,6 +292,7 @@ export default function CueStageHomePage() {
   const [activeNav, setActiveNav] = useState<NavSection>('inicio');
   const [songsSubTab, setSongsSubTab] = useState<'repertorio' | 'pending'>('repertorio');
   const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
+  const [eventBuilderOpen, setEventBuilderOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   // Notificaciones
@@ -363,7 +375,7 @@ export default function CueStageHomePage() {
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(0);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  // Formulario nuevo evento
+  // Formulario rápido nuevo evento
   const [newSetlistName, setNewSetlistName] = useState('');
   const [newSetlistDate, setNewSetlistDate] = useState('');
   const [newEventTime, setNewEventTime] = useState('08:00');
@@ -765,6 +777,7 @@ export default function CueStageHomePage() {
   }, [members, memberSearch]);
 
   const isAnyEditorOpen =
+    eventBuilderOpen ||
     editingEvent ||
     Boolean(editingItemId) ||
     showNewSongForm ||
@@ -1090,6 +1103,7 @@ export default function CueStageHomePage() {
   async function handleSelectGroup(groupId: string) {
     setOpenSongMenuId(null);
     setSongToSubmitToLibrary(null);
+    setEventBuilderOpen(false);
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
@@ -1238,6 +1252,7 @@ export default function CueStageHomePage() {
     setUser(null);
     setIsReviewer(false);
     setSongsSubTab('repertorio');
+    setEventBuilderOpen(false);
     setStageMode(false);
     setStageForceDark(false);
     setSettingsOpen(false);
@@ -1416,6 +1431,76 @@ export default function CueStageHomePage() {
 
   const displayedKey = activeItem ? liveKeyOverride || activeItem.effective_key : 'C';
 
+  async function persistBuilderEvent(payload: EventDraftPayload, isDraft: boolean) {
+    if (!canManageEvents || !selectedGroupId) return;
+
+    const notesSummary = [
+      payload.location ? `Lugar: ${payload.location}` : null,
+      isDraft ? 'Estado: Borrador' : 'Estado: Publicado',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const res = await fetch('/api/setlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: payload.title,
+        event_date: payload.date || null,
+        notes: notesSummary || null,
+        group_id: selectedGroupId,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudo guardar el evento');
+      return;
+    }
+
+    const created = await res.json();
+    const createdId = created.setlist.id as string;
+
+    setEventMetaMap((prev) => ({
+      ...prev,
+      [createdId]: {
+        time: payload.time || '08:00',
+        location: payload.location || 'Iglesia',
+        status: 'programado',
+        reminders: payload.reminders,
+        rehearsals: payload.rehearsals,
+        isDraft,
+        coverUrl: payload.coverUrl,
+        slots: payload.slots,
+      },
+    }));
+
+    if (!isDraft) {
+      const assignedIds = payload.slots
+        .map((s) => s.userId)
+        .filter((id): id is string => Boolean(id));
+      if (assignedIds.length > 0) {
+        const inviteNotif: AppNotification = {
+          id: `evt-inv-${createdId}-${Date.now()}`,
+          kind: 'event',
+          title: `Evento publicado: ${payload.title}`,
+          body: `Se registraron ${assignedIds.length} participante(s) asignado(s).`,
+          createdAt: new Date().toISOString(),
+          read: false,
+          groupId: selectedGroupId,
+          targetNav: 'eventos',
+        };
+        setNotifications((prev) => [inviteNotif, ...prev]);
+      }
+    }
+
+    setEventBuilderOpen(false);
+    setEventSubView('overview');
+    setActiveNav('eventos');
+    setStatusMessage(isDraft ? 'Borrador de evento guardado' : 'Evento publicado');
+    await loadGroupContent(selectedGroupId, createdId, selectedSetlistId || undefined);
+  }
+
   async function handleCreateEvent(e: React.FormEvent) {
     e.preventDefault();
     if (!newSetlistName.trim() || !canManageEvents || !selectedGroupId) return;
@@ -1441,6 +1526,9 @@ export default function CueStageHomePage() {
           status: 'programado',
           reminders: [],
           rehearsals: [],
+          isDraft: false,
+          coverUrl: null,
+          slots: [],
         },
       }));
       setNewSetlistName('');
@@ -1514,6 +1602,7 @@ export default function CueStageHomePage() {
       [newId]: {
         ...sourceMeta,
         status: 'programado',
+        isDraft: false,
       },
     }));
 
@@ -2468,7 +2557,10 @@ export default function CueStageHomePage() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveNav(item.id)}
+                  onClick={() => {
+                    setEventBuilderOpen(false);
+                    setActiveNav(item.id);
+                  }}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -2585,7 +2677,11 @@ export default function CueStageHomePage() {
               <span style={{ fontSize: '13px', fontWeight: 800, color: palette.textSecondary }}>
                 {activeNav === 'inicio' && 'Inicio'}
                 {activeNav === 'calendario' && 'Inicio > Horario'}
-                {activeNav === 'eventos' && <>Eventos{activeEvent ? ` > ${activeEvent.name}` : ''}</>}
+                {activeNav === 'eventos' && (
+                  <>
+                    Eventos{eventBuilderOpen ? ' > Nuevo evento' : activeEvent ? ` > ${activeEvent.name}` : ''}
+                  </>
+                )}
                 {activeNav === 'canciones' && 'Canciones y Biblioteca'}
                 {activeNav === 'grupos' && 'Grupos y roles'}
               </span>
@@ -2673,118 +2769,145 @@ export default function CueStageHomePage() {
                 </button>
 
                 {notificationsOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Centro de notificaciones"
-                    style={{
-                      position: 'absolute',
-                      right: 0,
-                      top: '46px',
-                      width: '340px',
-                      maxWidth: 'calc(100vw - 32px)',
-                      ...palette.cardStyle,
-                      padding: '14px',
-                      zIndex: 80,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '10px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: '14px' }}>
-                        Notificaciones {unreadNotificationsCount > 0 ? `(${unreadNotificationsCount})` : ''}
-                      </strong>
-                      <button
-                        type="button"
-                        onClick={markAllNotificationsRead}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: palette.linkColor,
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Marcar leídas
-                      </button>
-                    </div>
-
-                    {notifications.length === 0 ? (
-                      <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
-                        No tienes notificaciones por ahora.
-                      </p>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '280px', overflowY: 'auto' }}>
-                        {notifications.map((n) => (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      onClick={() => setNotificationsOpen(false)}
+                      style={{
+                        position: 'fixed',
+                        inset: 0,
+                        backgroundColor: 'rgba(2, 6, 23, 0.35)',
+                        zIndex: 75,
+                      }}
+                    />
+                    <div
+                      role="dialog"
+                      aria-label="Centro de notificaciones"
+                      className="cs-notif-popover"
+                      style={{
+                        ...palette.cardStyle,
+                        padding: '14px',
+                        zIndex: 80,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <strong style={{ fontSize: '14px' }}>
+                          Notificaciones {unreadNotificationsCount > 0 ? `(${unreadNotificationsCount})` : ''}
+                        </strong>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <button
-                            key={n.id}
                             type="button"
-                            onClick={async () => {
-                              markNotificationRead(n.id);
-                              setNotificationsOpen(false);
-                              if (n.groupId && n.groupId !== selectedGroupId) {
-                                await handleSelectGroup(n.groupId);
-                              }
-                              if (n.targetNav) {
-                                setActiveNav(n.targetNav);
-                              }
-                            }}
+                            onClick={markAllNotificationsRead}
                             style={{
-                              textAlign: 'left',
-                              padding: '10px 12px',
-                              borderRadius: '10px',
-                              border: `1px solid ${n.read ? palette.borderColor : '#2563eb'}`,
-                              backgroundColor: n.read ? palette.subtleSurface : palette.activeSetlistBg,
-                              color: palette.textPrimary,
+                              border: 'none',
+                              background: 'transparent',
+                              color: palette.linkColor,
+                              fontSize: '12px',
+                              fontWeight: 700,
                               cursor: 'pointer',
                             }}
                           >
-                            <div style={{ fontSize: '13px', fontWeight: 800 }}>
-                              {n.kind === 'invite' ? '✉️ ' : '• '}
-                              {n.title}
-                            </div>
-                            <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
-                              {n.body}
-                            </div>
+                            Marcar leídas
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            aria-label="Cerrar notificaciones"
+                            onClick={() => setNotificationsOpen(false)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: palette.textSecondary,
+                              fontSize: '16px',
+                              lineHeight: 1,
+                              cursor: 'pointer',
+                              padding: '0 2px',
+                            }}
+                          >
+                            ×
+                          </button>
+                        </div>
                       </div>
-                    )}
 
-                    <div
-                      style={{
-                        borderTop: `1px solid ${palette.borderColor}`,
-                        paddingTop: '10px',
-                        display: 'flex',
-                        gap: '6px',
-                      }}
-                    >
-                      <input
-                        placeholder="Simular invitación a grupo..."
-                        value={inviteTestGroupName}
-                        onChange={(e) => setInviteTestGroupName(e.target.value)}
-                        style={{ ...palette.inputStyle, padding: '7px 10px', fontSize: '12px' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => pushMockInviteNotification(inviteTestGroupName)}
+                      {notifications.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
+                          No tienes notificaciones por ahora.
+                        </p>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '280px', overflowY: 'auto' }}>
+                          {notifications.map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={async () => {
+                                markNotificationRead(n.id);
+                                setNotificationsOpen(false);
+                                if (n.groupId && n.groupId !== selectedGroupId) {
+                                  await handleSelectGroup(n.groupId);
+                                }
+                                if (n.targetNav) {
+                                  setEventBuilderOpen(false);
+                                  setActiveNav(n.targetNav);
+                                }
+                              }}
+                              style={{
+                                textAlign: 'left',
+                                padding: '10px 12px',
+                                borderRadius: '10px',
+                                border: `1px solid ${n.read ? palette.borderColor : '#2563eb'}`,
+                                backgroundColor: n.read ? palette.subtleSurface : palette.activeSetlistBg,
+                                color: palette.textPrimary,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <div style={{ fontSize: '13px', fontWeight: 800 }}>
+                                {n.kind === 'invite' ? '✉️ ' : '• '}
+                                {n.title}
+                              </div>
+                              <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '2px' }}>
+                                {n.body}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div
                         style={{
-                          backgroundColor: palette.primaryCtaBg,
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: '8px',
-                          padding: '0 10px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap',
+                          borderTop: `1px solid ${palette.borderColor}`,
+                          paddingTop: '10px',
+                          display: 'flex',
+                          gap: '6px',
                         }}
                       >
-                        Probar
-                      </button>
+                        <input
+                          placeholder="Simular invitación a grupo..."
+                          value={inviteTestGroupName}
+                          onChange={(e) => setInviteTestGroupName(e.target.value)}
+                          style={{ ...palette.inputStyle, padding: '7px 10px', fontSize: '12px' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => pushMockInviteNotification(inviteTestGroupName)}
+                          style={{
+                            backgroundColor: palette.primaryCtaBg,
+                            color: '#fff',
+                            border: 'none',
+                            borderRadius: '8px',
+                            padding: '0 10px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Probar
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  </>
                 )}
               </div>
 
@@ -2793,6 +2916,7 @@ export default function CueStageHomePage() {
                   type="button"
                   onClick={() => {
                     resetSongForm();
+                    setEventBuilderOpen(false);
                     setSongsSubTab('repertorio');
                     setActiveNav('canciones');
                     setShowNewSongForm((v) => !v);
@@ -2896,6 +3020,7 @@ export default function CueStageHomePage() {
                         <button
                           type="button"
                           onClick={() => {
+                            setEventBuilderOpen(false);
                             setActiveNav('eventos');
                             setEventSubView('setlist');
                           }}
@@ -2923,6 +3048,7 @@ export default function CueStageHomePage() {
                         type="button"
                         onClick={() => {
                           setEventSubView('overview');
+                          setEventBuilderOpen(true);
                           setActiveNav('eventos');
                         }}
                         style={{
@@ -2949,6 +3075,7 @@ export default function CueStageHomePage() {
                       type="button"
                       onClick={() => {
                         setEventSubView('overview');
+                        setEventBuilderOpen(true);
                         setActiveNav('eventos');
                       }}
                       style={{ ...palette.cardStyle, padding: '16px', textAlign: 'left', cursor: 'pointer' }}
@@ -3138,6 +3265,7 @@ export default function CueStageHomePage() {
                 };
               })}
               onSelectEvent={async (eventId) => {
+                setEventBuilderOpen(false);
                 setEventSubView('overview');
                 setActiveNav('eventos');
                 await loadSetlistDetail(eventId);
@@ -3148,6 +3276,7 @@ export default function CueStageHomePage() {
               }}
               onCreateEventForDate={(dateIso) => {
                 setNewSetlistDate(dateIso);
+                setEventBuilderOpen(true);
                 setActiveNav('eventos');
               }}
               onOpenBlockModal={(dateIso) => {
@@ -3161,10 +3290,49 @@ export default function CueStageHomePage() {
           )}
 
           {/* SECCIÓN: EVENTOS */}
-          {activeNav === 'eventos' && (
+          {activeNav === 'eventos' && eventBuilderOpen && canManageEvents && (
+            <EventBuilderView
+              theme={resolvedTheme}
+              members={members.map((m) => ({
+                user_id: m.user_id,
+                name: m.name,
+                role: ROLE_LABELS[normalizeGroupRole(m.role)],
+              }))}
+              initialValue={{
+                date: newSetlistDate,
+                time: newEventTime,
+                location: newEventLocation,
+              }}
+              onCancel={() => setEventBuilderOpen(false)}
+              onSaveDraft={(payload) => persistBuilderEvent(payload, true)}
+              onPublish={(payload) => persistBuilderEvent(payload, false)}
+            />
+          )}
+
+          {activeNav === 'eventos' && !eventBuilderOpen && (
             <div className="cs-events-grid">
               <aside style={{ ...palette.cardStyle, padding: '18px' }}>
-                <h2 style={{ margin: '0 0 12px', fontSize: '15px', fontWeight: 800 }}>Eventos</h2>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px' }}>
+                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Eventos</h2>
+                  {canManageEvents && selectedGroupId && (
+                    <button
+                      type="button"
+                      onClick={() => setEventBuilderOpen(true)}
+                      style={{
+                        backgroundColor: palette.primaryCtaBg,
+                        color: '#ffffff',
+                        border: 'none',
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      + Nuevo evento
+                    </button>
+                  )}
+                </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
                   {setlists.length === 0 ? (
@@ -3203,7 +3371,23 @@ export default function CueStageHomePage() {
                               cursor: 'pointer',
                             }}
                           >
-                            <div style={{ fontWeight: 700, fontSize: '14px' }}>{ev.name}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 700, fontSize: '14px' }}>{ev.name}</span>
+                              {meta.isDraft && (
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 800,
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: palette.keyBadgeBg,
+                                    color: palette.keyBadgeText,
+                                  }}
+                                >
+                                  Borrador
+                                </span>
+                              )}
+                            </div>
                             <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '3px' }}>
                               {ev.event_date ? ev.event_date.slice(0, 10) : 'Sin fecha'} · {meta.time} · {ev.song_count} canciones
                             </div>
@@ -3262,7 +3446,7 @@ export default function CueStageHomePage() {
                       gap: '8px',
                     }}
                   >
-                    <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>Nuevo evento</div>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>Creación rápida</div>
                     <input
                       placeholder="Ej. Domingo"
                       value={newSetlistName}
@@ -3322,6 +3506,12 @@ export default function CueStageHomePage() {
                         justifyContent: 'space-between',
                         alignItems: 'flex-end',
                         gap: '16px',
+                        backgroundImage: activeEventMeta.coverUrl
+                          ? `linear-gradient(to top, rgba(9,13,22,0.75), rgba(9,13,22,0.25)), url(${activeEventMeta.coverUrl})`
+                          : undefined,
+                        backgroundSize: 'cover',
+                        backgroundPosition: 'center',
+                        color: activeEventMeta.coverUrl ? '#ffffff' : palette.textPrimary,
                       }}
                     >
                       <div>
@@ -3343,6 +3533,21 @@ export default function CueStageHomePage() {
                             <option value="en_vivo">En vivo</option>
                             <option value="finalizado">Finalizado</option>
                           </select>
+
+                          {activeEventMeta.isDraft && (
+                            <span
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                backgroundColor: palette.keyBadgeBg,
+                                color: palette.keyBadgeText,
+                              }}
+                            >
+                              Borrador
+                            </span>
+                          )}
 
                           {canManageEvents && (
                             <button
@@ -3369,13 +3574,13 @@ export default function CueStageHomePage() {
                         </h1>
 
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, color: palette.textPrimary, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
                             {activeEvent.event_date ? activeEvent.event_date.slice(0, 10) : 'Sin fecha'}
                           </span>
-                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, color: palette.textPrimary, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
                             {activeEventMeta.time}
                           </span>
-                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
+                          <span style={{ backgroundColor: palette.cardStyle.backgroundColor as string, color: palette.textPrimary, padding: '6px 12px', borderRadius: '999px', fontSize: '13px', fontWeight: 600 }}>
                             {activeEventMeta.location}
                           </span>
                         </div>
@@ -3627,6 +3832,33 @@ export default function CueStageHomePage() {
                         </section>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                          {activeEventMeta.slots && activeEventMeta.slots.length > 0 && (
+                            <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Participantes</h3>
+                              {activeEventMeta.slots.map((slot) => {
+                                const member = members.find((m) => m.user_id === slot.userId);
+                                return (
+                                  <div
+                                    key={slot.id}
+                                    style={{
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      fontSize: '13px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      backgroundColor: palette.subtleSurface,
+                                    }}
+                                  >
+                                    <strong>{slot.section}</strong>
+                                    <span style={{ color: palette.textSecondary }}>
+                                      {member ? member.name : 'Sin asignar'}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </section>
+                          )}
+
                           <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Recordatorios</h3>
                             {activeEventMeta.reminders.length === 0 ? (

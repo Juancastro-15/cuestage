@@ -93,6 +93,27 @@ pre,
   gap: 8px;
 }
 
+/* Popover de notificaciones */
+.cs-notif-popover {
+  position: fixed;
+  top: 72px;
+  left: 12px;
+  right: 12px;
+  width: auto;
+  max-width: none;
+}
+
+@media (min-width: 768px) {
+  .cs-notif-popover {
+    position: absolute;
+    top: 46px;
+    left: auto;
+    right: 0;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+  }
+}
+
 @media (max-width: 900px) {
   .cs-shell {
     flex-direction: column;
