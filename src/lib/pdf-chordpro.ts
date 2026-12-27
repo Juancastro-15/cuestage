@@ -11,10 +11,10 @@ const CHORD_TOKEN_RE =
   /^(?:[A-G][#b]?)(?:m|maj|min|dim|aug|sus|add)?[0-9]*(?:\/[A-G][#b]?)?$/;
 
 const SECTION_RE =
-  /^(?:intro|verso(?:\s+\d+)?|pre\s*-?\s*coro|coro(?:\s+\d+)?|puente(?:\s+\d+)?|solo(?:\s+\d+)?|interludio|final|outro|tag|coro\s+final)$/i;
+  /^(?:intro|estrofa(?:\s+(?:i|ii|iii|iv|v|\d+))?|verso(?:\s+(?:i|ii|iii|iv|v|\d+))?|pre\s*-?\s*coro|coro(?:\s+(?:i|ii|iii|iv|v|\d+))?|puente(?:\s+(?:i|ii|iii|iv|v|\d+))?|solo(?:\s+(?:i|ii|iii|iv|v|\d+))?|interludio|final|outro|tag|coro\s+final)$/i;
 
 const FOOTER_NOISE_RE =
-  /^(?:este fichero es trabajo propio|el material contenido en esta página|para exclusivo uso privado|por lo que se prohibe|lacuerda\.net$|[×x]\s*$)/i;
+  /^(?:este fichero es trabajo propio|el material contenido en esta página|para exclusivo uso privado|por lo que se prohibe|lacuerda\.net$|https?:\/\/\S+|\d+\s*\/\s*\d+|[×x]\s*$)/i;
 
 function normalizeRepeatMarkers(text: string): string {
   return text
@@ -115,7 +115,6 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
   }
 
   const allSpans = getWordSpans(lyric);
-  // Excluimos marcadores "//" como ancla preferente para que el acorde caiga en la palabra
   const lyricSpans = allSpans.filter((s) => s.text !== '//');
   const spans = lyricSpans.length > 0 ? lyricSpans : allSpans;
 
@@ -139,7 +138,6 @@ function mergeChordsAndLyrics(chordLine: string, lyricLine: string): string {
     let bestDist = Infinity;
 
     for (let s = 0; s < spans.length; s++) {
-      // Evita que acordes distintos se monten en la misma palabra si quedan palabras adelante
       if (s <= lastSpanIdx && lastSpanIdx < spans.length - 1) continue;
       const dist = Math.abs(spans[s].start - targetChar);
       if (dist < bestDist) {
@@ -197,7 +195,11 @@ function isMetadataOrHeaderCandidate(line: string): boolean {
 
 export function parsePdfTextToChordPro(rawText: string, fileName: string): ParsedPdfSong {
   const fromFile = parseMetadataFromFileName(fileName);
-  const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const normalized = rawText
+    .replace(/\f/g, '\n\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
 
   if (!normalized) {
     return {
@@ -273,7 +275,6 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
       continue;
     }
 
-    // Si la línea del encabezado coincide con el título o artista ya sacado del archivo, no la repetimos en el cuerpo
     if (headerLinesProcessed < 3 && isMetadataOrHeaderCandidate(trimmed)) {
       const lower = trimmed.toLowerCase();
       if (title && lower === title.toLowerCase()) {
@@ -319,7 +320,6 @@ export function parsePdfTextToChordPro(rawText: string, fileName: string): Parse
     }
 
     if (isChordLine(line)) {
-      // Mantiene barras instrumentales como "Eb | Bb | F | Gm7 | Bb (x2)" limpias
       if (line.includes('|')) {
         bodyLines.push(normalizeRepeatMarkers(trimmed));
       } else {

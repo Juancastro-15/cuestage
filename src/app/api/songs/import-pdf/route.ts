@@ -8,6 +8,58 @@ export const maxDuration = 30;
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 
+async function extractPdfTextSafe(bytes: Uint8Array): Promise<{
+  rawText: string;
+  pageCount: number;
+  pagesWithText: number;
+}> {
+  const pdf = await getDocumentProxy(bytes);
+
+  try {
+    const pageCount = pdf.numPages ?? 0;
+
+    // Intento principal: página por página para evitar que una capa vacía o rota anule todo el PDF
+    try {
+      const result = await extractText(pdf, { mergePages: false });
+      const pages = Array.isArray(result.text)
+        ? result.text
+        : result.text
+          ? [result.text]
+          : [];
+
+      const cleanedPages = pages
+        .map((p) => (typeof p === 'string' ? p.replace(/\u0000/g, '').trim() : ''))
+        .filter((p) => p.length > 0);
+
+      if (cleanedPages.length > 0) {
+        return {
+          rawText: cleanedPages.join('\n\n'),
+          pageCount,
+          pagesWithText: cleanedPages.length,
+        };
+      }
+    } catch (perPageErr) {
+      console.warn('[import-pdf] Falló extractText por página, reintentando fusionado:', perPageErr);
+    }
+
+    // Respaldo: extracción fusionada
+    const merged = await extractText(pdf, { mergePages: true });
+    const rawMerged = (
+      Array.isArray(merged.text) ? merged.text.join('\n') : (merged.text ?? '')
+    )
+      .replace(/\u0000/g, '')
+      .trim();
+
+    return {
+      rawText: rawMerged,
+      pageCount,
+      pagesWithText: rawMerged ? 1 : 0,
+    };
+  } finally {
+    await (pdf as { destroy?: () => Promise<void> | void }).destroy?.();
+  }
+}
+
 export async function POST(req: NextRequest) {
   const user = await getSessionUser();
   if (!user) {
@@ -43,10 +95,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const pdf = await getDocumentProxy(bytes);
-    const { text } = await extractText(pdf, { mergePages: true });
-    const rawText = Array.isArray(text) ? text.join('\n') : (text ?? '');
-
+    const { rawText, pageCount, pagesWithText } = await extractPdfTextSafe(bytes);
     const song = parsePdfTextToChordPro(rawText, file.name);
 
     if (!song.hasExtractedText) {
@@ -54,13 +103,17 @@ export async function POST(req: NextRequest) {
         {
           error:
             'El PDF no contiene texto seleccionable (parece escaneado). Usa ChordPro o pega la letra en el editor.',
+          meta: { pageCount, pagesWithText },
           song,
         },
         { status: 422 }
       );
     }
 
-    return NextResponse.json({ song });
+    return NextResponse.json({
+      song,
+      meta: { pageCount, pagesWithText },
+    });
   } catch (err) {
     console.error('[import-pdf] Error procesando PDF con unpdf:', err);
     return NextResponse.json(
