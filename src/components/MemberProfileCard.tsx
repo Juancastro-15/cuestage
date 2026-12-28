@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ResolvedTheme } from '@/hooks/useCueStageSettings';
 import type { AvailabilityBlock } from '@/components/BlockAvailabilityModal';
 import {
@@ -44,12 +44,45 @@ function buildDefaultUsername(name: string, email: string): string {
 }
 
 function getInitials(name: string): string {
-  return name
+  const initials = name
     .trim()
     .split(/\s+/)
+    .filter(Boolean)
     .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase ?? '')
+    .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
+
+  return initials || 'CS';
+}
+
+async function compressAvatarFile(file: File, maxSize = 256, quality = 0.82): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Lectura inválida'));
+    reader.onerror = () => reject(reader.error ?? new Error('Error leyendo imagen'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Imagen no soportada'));
+    el.src = dataUrl;
+  });
+
+  const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+  const width = Math.max(1, Math.round(img.width * scale));
+  const height = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+
+  ctx.drawImage(img, 0, 0, width, height);
+  return canvas.toDataURL('image/jpeg', quality);
 }
 
 export function MemberProfileCard({
@@ -65,12 +98,20 @@ export function MemberProfileCard({
   const isDark = theme === 'dark';
   const [tab, setTab] = useState<'personal' | 'horario'>('personal');
   const [editing, setEditing] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
 
   const initialUsername = profile?.username || buildDefaultUsername(member.name, member.email);
   const [username, setUsername] = useState(initialUsername);
   const [phone, setPhone] = useState(profile?.phone || '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl || '');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setUsername(profile?.username || buildDefaultUsername(member.name, member.email));
+    setPhone(profile?.phone || '');
+    setAvatarUrl(profile?.avatarUrl || '');
+    setEditing(false);
+  }, [member.user_id, member.name, member.email, profile?.username, profile?.phone, profile?.avatarUrl]);
 
   const normalizedRole = normalizeGroupRole(member.role);
   const roleLabel = ROLE_LABELS[normalizedRole].toUpperCase();
@@ -84,24 +125,27 @@ export function MemberProfileCard({
   const segBg = isDark ? '#0b1220' : '#f1f5f9';
   const segActive = isDark ? '#1e293b' : '#ffffff';
 
-  function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 1_500_000) {
-      window.alert('Elige una imagen menor a 1.5 MB.');
+    if (file.size > 6_000_000) {
+      window.alert('Elige una imagen menor a 6 MB.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAvatarUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+
+    setSavingAvatar(true);
+    try {
+      const compressed = await compressAvatarFile(file);
+      setAvatarUrl(compressed);
+    } catch {
+      window.alert('No se pudo procesar la imagen.');
+    } finally {
+      setSavingAvatar(false);
+    }
   }
 
-  function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  function commitProfileSave() {
     onSaveProfile?.({
       userId: member.user_id,
       username: username.trim() || initialUsername,
@@ -111,6 +155,11 @@ export function MemberProfileCard({
     setEditing(false);
   }
 
+  function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    commitProfileSave();
+  }
+
   const memberBlocks = blocks.filter((b) => {
     const blockWithSnake = b as AvailabilityBlock & { user_id?: string };
     const blockUserId = b.userId ?? blockWithSnake.user_id;
@@ -118,7 +167,7 @@ export function MemberProfileCard({
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <section
         style={{
           backgroundColor: cardBg,
@@ -167,6 +216,7 @@ export function MemberProfileCard({
             {canEdit && editing && (
               <button
                 type="button"
+                disabled={savingAvatar}
                 onClick={() => fileInputRef.current?.click()}
                 style={{
                   position: 'absolute',
@@ -179,10 +229,10 @@ export function MemberProfileCard({
                   padding: '3px 8px',
                   fontSize: '11px',
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  cursor: savingAvatar ? 'wait' : 'pointer',
                 }}
               >
-                Foto
+                {savingAvatar ? '...' : 'Foto'}
               </button>
             )}
             <input
@@ -243,8 +293,8 @@ export function MemberProfileCard({
                   Cancelar
                 </button>
                 <button
-                  type="button"
-                  onClick={handleSave}
+                  type="submit"
+                  disabled={savingAvatar}
                   style={{
                     padding: '8px 14px',
                     borderRadius: '10px',
@@ -253,7 +303,7 @@ export function MemberProfileCard({
                     color: '#ffffff',
                     fontWeight: 700,
                     fontSize: '13px',
-                    cursor: 'pointer',
+                    cursor: savingAvatar ? 'wait' : 'pointer',
                   }}
                 >
                   Guardar perfil
@@ -505,6 +555,6 @@ export function MemberProfileCard({
           )}
         </section>
       )}
-    </div>
+    </form>
   );
 }
