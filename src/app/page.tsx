@@ -31,7 +31,12 @@ import { SongSectionEditor } from '@/components/SongSectionEditor';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
 import { type ResolvedTheme, useCueStageSettings } from '@/hooks/useCueStageSettings';
-import { exportSetlistToPdf, songToExportItem } from '@/lib/export-setlist-pdf';
+import {
+  exportSetlistToPdf,
+  songToExportItem,
+  type PdfContentMode,
+  type PdfExportMode,
+} from '@/lib/export-setlist-pdf';
 import {
   hasGroupPermission,
   normalizeGroupRole,
@@ -322,6 +327,11 @@ export default function CueStageHomePage() {
   const [eventSubView, setEventSubView] = useState<'overview' | 'setlist'>('overview');
   const [eventBuilderOpen, setEventBuilderOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+
+  // Modal de exportación PDF
+  const [pdfModalOpen, setPdfModalOpen] = useState<boolean>(false);
+  const [pdfExportMode, setPdfExportMode] = useState<PdfExportMode>('setlist');
+  const [pdfContentMode, setPdfContentMode] = useState<PdfContentMode>('lyrics_and_chords');
 
   // Notificaciones
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -812,6 +822,7 @@ export default function CueStageHomePage() {
     Boolean(editingItemId) ||
     showNewSongForm ||
     settingsOpen ||
+    pdfModalOpen ||
     blockModalOpen ||
     inviteModalOpen ||
     rolesModalOpen ||
@@ -936,12 +947,17 @@ export default function CueStageHomePage() {
     newChordPro,
   ]);
 
-  function handleExportActiveEventPdf() {
+  function handleExportActiveEventPdf(
+    mode: PdfExportMode = pdfExportMode,
+    contentMode: PdfContentMode = pdfContentMode
+  ) {
     if (!activeEvent) return;
     exportSetlistToPdf({
       eventTitle: activeEvent.name,
       eventDate: `${formatEventDateLabel(activeEvent.event_date)} · ${activeEventMeta.time}`,
       groupName: activeGroup?.name,
+      mode,
+      contentMode,
       items: items.map((item) => {
         const songObj = toCueStageSong({
           id: item.song_id,
@@ -954,7 +970,9 @@ export default function CueStageHomePage() {
           sections_json: item.sections_json,
           arrangement_json: item.arrangement_json,
         });
-        return songToExportItem(songObj, activeEventMeta.time);
+        return songToExportItem(songObj, activeEventMeta.time, {
+          directorCues: item.director_cues,
+        });
       }),
     });
   }
@@ -1189,6 +1207,7 @@ export default function CueStageHomePage() {
     setOpenSongMenuId(null);
     setSongToSubmitToLibrary(null);
     setEventBuilderOpen(false);
+    setPdfModalOpen(false);
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
@@ -1338,6 +1357,7 @@ export default function CueStageHomePage() {
     setIsReviewer(false);
     setSongsSubTab('repertorio');
     setEventBuilderOpen(false);
+    setPdfModalOpen(false);
     setStageMode(false);
     setStageForceDark(false);
     setSettingsOpen(false);
@@ -3720,7 +3740,7 @@ export default function CueStageHomePage() {
                       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                         <button
                           type="button"
-                          onClick={handleExportActiveEventPdf}
+                          onClick={() => setPdfModalOpen(true)}
                           style={{
                             backgroundColor: palette.cardStyle.backgroundColor as string,
                             color: palette.textPrimary,
@@ -5227,6 +5247,149 @@ export default function CueStageHomePage() {
           )}
         </div>
       </main>
+
+      {pdfModalOpen && activeEvent && (
+        <div
+          onClick={() => setPdfModalOpen(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: '16px',
+            zIndex: 90,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              ...palette.cardStyle,
+              width: '100%',
+              maxWidth: '440px',
+              padding: '22px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '16px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>Exportar PDF del evento</h3>
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(false)}
+                style={{ border: 'none', background: 'transparent', color: palette.textSecondary, fontSize: '20px', cursor: 'pointer' }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textSecondary }}>
+                ¿Qué deseas descargar?
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                {(
+                  [
+                    { id: 'setlist', label: 'Listado de canciones' },
+                    { id: 'lyrics', label: 'Letra de todas las canciones' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPdfExportMode(opt.id)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: `1.5px solid ${pdfExportMode === opt.id ? '#2563eb' : palette.borderColor}`,
+                      backgroundColor: pdfExportMode === opt.id ? palette.activeSetlistBg : palette.subtleSurface,
+                      color: palette.textPrimary,
+                      fontWeight: 700,
+                      fontSize: '13px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {pdfExportMode === 'lyrics' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textSecondary }}>
+                  Contenido de las canciones
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                  {(
+                    [
+                      { id: 'lyrics_only', label: 'Solo letra' },
+                      { id: 'chords_only', label: 'Solo acordes' },
+                      { id: 'lyrics_and_chords', label: 'Letra + acordes' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPdfContentMode(opt.id)}
+                      style={{
+                        padding: '9px 8px',
+                        borderRadius: '10px',
+                        border: `1.5px solid ${pdfContentMode === opt.id ? '#2563eb' : palette.borderColor}`,
+                        backgroundColor: pdfContentMode === opt.id ? palette.activeSetlistBg : palette.subtleSurface,
+                        color: palette.textPrimary,
+                        fontWeight: 700,
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(false)}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '9px',
+                  border: `1px solid ${palette.secondaryBtnBorder}`,
+                  backgroundColor: palette.secondaryBtnBg,
+                  color: palette.textPrimary,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPdfModalOpen(false);
+                  handleExportActiveEventPdf(pdfExportMode, pdfContentMode);
+                }}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '9px',
+                  border: 'none',
+                  backgroundColor: palette.primaryCtaBg,
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Generar PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedGroupId && (
         <>
