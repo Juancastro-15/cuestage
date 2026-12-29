@@ -25,6 +25,11 @@ const SECTION_CATALOG: SectionCatalogItem[] = [
   { kind: 'F',  code: 'F',  label: 'Final',        badgeBg: '#f1f5f9', badgeText: '#334155', badgeBorder: '#cbd5e1' },
 ];
 
+const TONALIDADES = [
+  'C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B',
+  'Cm', 'C#m', 'Dm', 'D#m', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Abm', 'Am', 'A#m', 'Bbm', 'Bm',
+];
+
 const QUICK_CHORDS = ['C', 'F', 'G', 'Am', 'Dm'];
 
 function getCatalogMeta(kind: SectionKind): SectionCatalogItem {
@@ -249,6 +254,8 @@ export function SongSectionEditor({
     });
   }
 
+  const currentKey = draft.key ?? '';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       {/* Barra superior */}
@@ -333,12 +340,30 @@ export function SongSectionEditor({
       >
         <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
           Tonalidad
-          <input
-            value={draft.key ?? ''}
+          <select
+            value={currentKey}
             onChange={(e) => updateDraft((prev) => ({ ...prev, key: e.target.value }))}
-            placeholder="Ej. G, Bb"
-            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-          />
+            style={{
+              display: 'block',
+              width: '100%',
+              marginTop: '4px',
+              padding: '7px 10px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#0f172a',
+            }}
+          >
+            {!currentKey && <option value="">Seleccionar tono...</option>}
+            {currentKey && !TONALIDADES.includes(currentKey) && (
+              <option value={currentKey}>{currentKey} (actual)</option>
+            )}
+            {TONALIDADES.map((tone) => (
+              <option key={tone} value={tone}>
+                {tone}
+              </option>
+            ))}
+          </select>
         </label>
         <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
           Artista

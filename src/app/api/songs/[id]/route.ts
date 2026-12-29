@@ -35,6 +35,44 @@ const patchSongSchema = z.object({
   sync_global: z.boolean().optional(),
 });
 
+type SyncReason =
+  | 'linked'
+  | 'matched'
+  | 'not_director'
+  | 'not_found'
+  | 'global_song'
+  | 'disabled';
+
+interface GlobalSyncPayload {
+  title: unknown;
+  artist: unknown;
+  originalKey: unknown;
+  bpm: unknown;
+  chordPro: unknown;
+  sectionsJson: string;
+  arrangementJson: string | null;
+  generalNotes: unknown;
+}
+
+async function updateGlobalSongById(globalId: string, payload: GlobalSyncPayload) {
+  const [globalUpdated] = await sql`
+    UPDATE global_songs
+    SET
+      title = ${payload.title},
+      artist = ${payload.artist},
+      original_key = ${payload.originalKey},
+      bpm = ${payload.bpm},
+      content_chordpro = ${payload.chordPro},
+      sections_json = ${payload.sectionsJson}::jsonb,
+      arrangement_json = ${payload.arrangementJson}::jsonb,
+      general_notes = ${payload.generalNotes},
+      updated_at = NOW()
+    WHERE id = ${globalId}
+    RETURNING id
+  `;
+  return globalUpdated ?? null;
+}
+
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -144,20 +182,33 @@ export async function PATCH(
 
     let syncedGlobal = false;
     let globalSongId: string | null = null;
-    let syncReason:
-      | 'linked'
-      | 'matched'
-      | 'not_director'
-      | 'not_found'
-      | 'global_song' = canSyncGlobal ? 'not_found' : 'not_director';
+    let syncReason: SyncReason = !canSyncGlobal
+      ? 'not_director'
+      : d.sync_global
+        ? 'not_found'
+        : 'disabled';
 
     const shouldSyncGlobal = Boolean(d.sync_global) && canSyncGlobal;
 
     if (shouldSyncGlobal) {
+      const syncPayload: GlobalSyncPayload = {
+        title: nextTitle,
+        artist: nextArtist,
+        originalKey: nextKey,
+        bpm: nextBpm,
+        chordPro: nextChordPro,
+        sectionsJson: nextSectionsJson,
+        arrangementJson: nextArrangementJson,
+        generalNotes: nextNotes,
+      };
+
       if (!current.group_id) {
-        syncedGlobal = true;
-        globalSongId = String(updated.id);
-        syncReason = 'global_song';
+        const globalUpdated = await updateGlobalSongById(String(updated.id), syncPayload);
+        if (globalUpdated) {
+          syncedGlobal = true;
+          globalSongId = String(globalUpdated.id);
+          syncReason = 'global_song';
+        }
       } else {
         const linkedGlobalId =
           currentRow.source_global_song_id ??
@@ -165,20 +216,10 @@ export async function PATCH(
           null;
 
         if (linkedGlobalId) {
-          const [globalUpdated] = await sql`
-            UPDATE global_songs
-            SET
-              title = ${nextTitle},
-              artist = ${nextArtist},
-              original_key = ${nextKey},
-              bpm = ${nextBpm},
-              content_chordpro = ${nextChordPro},
-              sections_json = ${nextSectionsJson}::jsonb,
-              arrangement_json = ${nextArrangementJson}::jsonb,
-              general_notes = ${nextNotes}
-            WHERE id = ${String(linkedGlobalId)}
-            RETURNING id
-          `;
+          const globalUpdated = await updateGlobalSongById(
+            String(linkedGlobalId),
+            syncPayload
+          );
           if (globalUpdated) {
             syncedGlobal = true;
             globalSongId = String(globalUpdated.id);
@@ -201,20 +242,10 @@ export async function PATCH(
           );
 
           if (exactMatch) {
-            const [globalUpdated] = await sql`
-              UPDATE global_songs
-              SET
-                title = ${nextTitle},
-                artist = ${nextArtist},
-                original_key = ${nextKey},
-                bpm = ${nextBpm},
-                content_chordpro = ${nextChordPro},
-                sections_json = ${nextSectionsJson}::jsonb,
-                arrangement_json = ${nextArrangementJson}::jsonb,
-                general_notes = ${nextNotes}
-              WHERE id = ${String(exactMatch.id)}
-              RETURNING id
-            `;
+            const globalUpdated = await updateGlobalSongById(
+              String(exactMatch.id),
+              syncPayload
+            );
             if (globalUpdated) {
               syncedGlobal = true;
               globalSongId = String(globalUpdated.id);

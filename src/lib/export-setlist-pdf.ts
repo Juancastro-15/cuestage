@@ -80,7 +80,7 @@ export function songToExportItem(song: CueStageSong, time?: string): ExportSetli
   };
 }
 
-export function exportSetlistToPdf(payload: ExportSetlistPayload) {
+function buildSetlistHtml(payload: ExportSetlistPayload): string {
   const rowsHtml = payload.items
     .map((item) => {
       const chipsHtml = (item.sections ?? [])
@@ -113,7 +113,7 @@ export function exportSetlistToPdf(payload: ExportSetlistPayload) {
     })
     .join('');
 
-  const html = `<!doctype html>
+  return `<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
@@ -243,23 +243,65 @@ export function exportSetlistToPdf(payload: ExportSetlistPayload) {
     <span>Generado con CueStage</span>
     <span>CueStage PDF</span>
   </footer>
-
-  <script>
-    window.addEventListener('load', () => {
-      setTimeout(() => {
-        window.print();
-      }, 150);
-    });
-  </script>
 </body>
 </html>`;
+}
 
-  const printWindow = window.open('', '_blank', 'width=900,height=700');
-  if (!printWindow) {
-    window.alert('Permite las ventanas emergentes para descargar el PDF.');
+export function exportSetlistToPdf(payload: ExportSetlistPayload) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+  const html = buildSetlistHtml(payload);
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    setTimeout(() => {
+      iframe.remove();
+    }, 1500);
+  };
+
+  const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
+  const targetWin = iframe.contentWindow;
+
+  if (!doc || !targetWin) {
+    iframe.remove();
+    const printWindow = window.open('', '_blank', 'width=900,height=700');
+    if (!printWindow) return;
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => printWindow.print(), 200);
     return;
   }
-  printWindow.document.open();
-  printWindow.document.write(html);
-  printWindow.document.close();
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const triggerPrint = () => {
+    try {
+      targetWin.focus();
+      targetWin.print();
+    } finally {
+      cleanup();
+    }
+  };
+
+  if (doc.readyState === 'complete') {
+    setTimeout(triggerPrint, 150);
+  } else {
+    iframe.addEventListener('load', () => setTimeout(triggerPrint, 150), { once: true });
+    setTimeout(triggerPrint, 800);
+  }
 }
