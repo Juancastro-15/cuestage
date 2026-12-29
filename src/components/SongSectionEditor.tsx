@@ -111,9 +111,15 @@ function createId(): string {
   return `sec-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Convierte líneas tipo "[G]Hola [Am]mundo" en pares de acordes + letra para la vista previa. */
-function renderChordProLines(chordPro: string) {
+function sectionsSignature(sections: SongSectionBlock[]): string {
+  return sections.map((s) => `${s.id}:${s.kind}:${s.code}:${s.chordPro}`).join('|');
+}
+
+function renderChordProLines(chordPro: string, isDark: boolean) {
   const lines = chordPro.split('\n');
+  const chordColor = isDark ? '#93c5fd' : '#2563eb';
+  const lyricColor = isDark ? '#f1f5f9' : '#0f172a';
+  const plainColor = isDark ? '#cbd5e1' : '#334155';
 
   return lines.map((line, lineIdx) => {
     const tokens: Array<{ chord: string; lyric: string }> = [];
@@ -134,7 +140,7 @@ function renderChordProLines(chordPro: string) {
 
     if (tokens.length === 0) {
       return (
-        <div key={lineIdx} style={{ minHeight: '20px', fontSize: '14px', color: '#334155' }}>
+        <div key={lineIdx} style={{ minHeight: '20px', fontSize: '14px', color: plainColor }}>
           {line || '\u00A0'}
         </div>
       );
@@ -157,14 +163,14 @@ function renderChordProLines(chordPro: string) {
               style={{
                 fontSize: '11px',
                 fontWeight: 700,
-                color: '#2563eb',
+                color: chordColor,
                 minHeight: '15px',
                 paddingRight: '4px',
               }}
             >
               {tok.chord || '\u00A0'}
             </span>
-            <span style={{ fontSize: '14px', color: '#0f172a', whiteSpace: 'pre' }}>
+            <span style={{ fontSize: '14px', color: lyricColor, whiteSpace: 'pre-wrap' }}>
               {tok.lyric || ' '}
             </span>
           </span>
@@ -176,6 +182,8 @@ function renderChordProLines(chordPro: string) {
 
 interface SongSectionEditorProps {
   song: CueStageSong;
+  theme?: 'light' | 'dark';
+  syncToken?: number;
   onChange?: (nextSong: CueStageSong) => void;
   onSave?: (nextSong: CueStageSong) => void;
   onCancel?: () => void;
@@ -183,10 +191,29 @@ interface SongSectionEditorProps {
 
 export function SongSectionEditor({
   song,
+  theme = 'light',
+  syncToken = 0,
   onChange,
   onSave,
   onCancel,
 }: SongSectionEditorProps) {
+  const isDark = theme === 'dark';
+
+  const ui = {
+    border: isDark ? '#1f2937' : '#e2e8f0',
+    inputBorder: isDark ? '#334155' : '#cbd5e1',
+    surface: isDark ? '#111827' : '#ffffff',
+    subtleSurface: isDark ? '#0b1220' : '#f8fafc',
+    textPrimary: isDark ? '#f8fafc' : '#0f172a',
+    textSecondary: isDark ? '#94a3b8' : '#64748b',
+    textMuted: isDark ? '#cbd5e1' : '#334155',
+    pillBg: isDark ? '#1e1b4b' : '#eff6ff',
+    pillText: isDark ? '#c7d2fe' : '#1d4ed8',
+    dangerBg: isDark ? '#450a0a' : '#fef2f2',
+    dangerBorder: isDark ? '#7f1d1d' : '#fecaca',
+    dangerText: isDark ? '#fca5a5' : '#b91c1c',
+  };
+
   const [draft, setDraft] = useState<CueStageSong>(song);
   const [activeSectionId, setActiveSectionId] = useState<string>(song.sections[0]?.id ?? '');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -194,23 +221,65 @@ export function SongSectionEditor({
   const [selectedKinds, setSelectedKinds] = useState<SectionKind[]>(['V']);
   const [dirty, setDirty] = useState(false);
 
-  // Selector completo de acordes para el editor por secciones
   const [chordRoot, setChordRoot] = useState<string>(() => normalizeRootForPicker(song.key));
   const [chordQuality, setChordQuality] = useState<string>('');
   const [chordBass, setChordBass] = useState<string>('');
   const [undoBySection, setUndoBySection] = useState<Record<string, string[]>>({});
 
   const textareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const lastAppliedTokenRef = useRef<number>(syncToken);
+  const lastSongIdRef = useRef<string>(song.id);
+  const lastSectionsSigRef = useRef<string>(sectionsSignature(song.sections));
+  const pendingOnChangeRef = useRef<CueStageSong | null>(null);
+  const onChangeRef = useRef(onChange);
 
   useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isModalOpen]);
+
+  useEffect(() => {
+    const idChanged = song.id !== lastSongIdRef.current;
+    const tokenChanged = syncToken !== lastAppliedTokenRef.current;
+    const incomingSig = sectionsSignature(song.sections);
+    const sectionsChangedExternally = incomingSig !== lastSectionsSigRef.current;
+
+    if (!idChanged && !tokenChanged && !sectionsChangedExternally) return;
+
+    lastSongIdRef.current = song.id;
+    lastAppliedTokenRef.current = syncToken;
+    lastSectionsSigRef.current = incomingSig;
+
     setDraft(song);
-    setActiveSectionId(song.sections[0]?.id ?? '');
-    setChordRoot(normalizeRootForPicker(song.key));
-    setChordQuality('');
-    setChordBass('');
-    setUndoBySection({});
-    setDirty(false);
-  }, [song.id]);
+    setActiveSectionId((prev) =>
+      prev && song.sections.some((s) => s.id === prev) ? prev : (song.sections[0]?.id ?? '')
+    );
+
+    if (idChanged) {
+      setChordRoot(normalizeRootForPicker(song.key));
+      setChordQuality('');
+      setChordBass('');
+      setUndoBySection({});
+      setDirty(false);
+    } else if (tokenChanged) {
+      setDirty(true);
+    }
+  }, [song, syncToken]);
+
+  useEffect(() => {
+    if (!pendingOnChangeRef.current) return;
+    const next = pendingOnChangeRef.current;
+    pendingOnChangeRef.current = null;
+    onChangeRef.current?.(next);
+  }, [draft]);
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -234,7 +303,8 @@ export function SongSectionEditor({
         ...next,
         legacyChordPro: sectionsToLegacyChordPro(next.sections),
       };
-      onChange?.(synced);
+      lastSectionsSigRef.current = sectionsSignature(synced.sections);
+      pendingOnChangeRef.current = synced;
       return synced;
     });
     setDirty(true);
@@ -326,13 +396,14 @@ export function SongSectionEditor({
   }
 
   function handleRemoveSection(sectionId: string) {
-    updateDraft((prev) => {
-      const nextSections = prev.sections.filter((sec) => sec.id !== sectionId);
-      if (activeSectionId === sectionId) {
-        setActiveSectionId(nextSections[0]?.id ?? '');
-      }
-      return { ...prev, sections: nextSections };
-    });
+    const remaining = draft.sections.filter((sec) => sec.id !== sectionId);
+    if (activeSectionId === sectionId) {
+      setActiveSectionId(remaining[0]?.id ?? '');
+    }
+    updateDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.filter((sec) => sec.id !== sectionId),
+    }));
   }
 
   function insertChordAtCursor(chordToken: string) {
@@ -359,8 +430,19 @@ export function SongSectionEditor({
     });
   }
 
+  const inputBase: React.CSSProperties = {
+    display: 'block',
+    width: '100%',
+    marginTop: '4px',
+    padding: '7px 10px',
+    borderRadius: '8px',
+    border: `1px solid ${ui.inputBorder}`,
+    background: ui.subtleSurface,
+    color: ui.textPrimary,
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', color: ui.textPrimary }}>
       {/* Barra superior */}
       <div
         style={{
@@ -370,7 +452,7 @@ export function SongSectionEditor({
           alignItems: 'center',
           gap: '12px',
           paddingBottom: '12px',
-          borderBottom: '1px solid #e2e8f0',
+          borderBottom: `1px solid ${ui.border}`,
         }}
       >
         <div style={{ flex: '1 1 260px' }}>
@@ -386,10 +468,10 @@ export function SongSectionEditor({
               border: 'none',
               outline: 'none',
               background: 'transparent',
-              color: '#0f172a',
+              color: ui.textPrimary,
             }}
           />
-          <div style={{ fontSize: '12px', color: dirty ? '#c2410c' : '#64748b', marginTop: '2px' }}>
+          <div style={{ fontSize: '12px', color: dirty ? '#c2410c' : ui.textSecondary, marginTop: '2px' }}>
             {dirty ? 'Cambios sin guardar' : 'Sincronizado'}
           </div>
         </div>
@@ -402,9 +484,9 @@ export function SongSectionEditor({
               style={{
                 padding: '8px 14px',
                 borderRadius: '999px',
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                color: '#334155',
+                border: `1px solid ${ui.inputBorder}`,
+                background: ui.surface,
+                color: ui.textMuted,
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
@@ -441,7 +523,7 @@ export function SongSectionEditor({
           gap: '10px',
         }}
       >
-        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+        <label style={{ fontSize: '12px', color: ui.textSecondary, fontWeight: 600 }}>
           Tonalidad
           <select
             value={currentKey}
@@ -450,16 +532,7 @@ export function SongSectionEditor({
               updateDraft((prev) => ({ ...prev, key: nextKey }));
               if (nextKey) setChordRoot(normalizeRootForPicker(nextKey));
             }}
-            style={{
-              display: 'block',
-              width: '100%',
-              marginTop: '4px',
-              padding: '7px 10px',
-              borderRadius: '8px',
-              border: '1px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#0f172a',
-            }}
+            style={inputBase}
           >
             {!currentKey && <option value="">Seleccionar tono...</option>}
             {currentKey && !TONALIDADES.includes(currentKey) && (
@@ -472,16 +545,16 @@ export function SongSectionEditor({
             ))}
           </select>
         </label>
-        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+        <label style={{ fontSize: '12px', color: ui.textSecondary, fontWeight: 600 }}>
           Artista
           <input
             value={draft.artist ?? ''}
             onChange={(e) => updateDraft((prev) => ({ ...prev, artist: e.target.value }))}
             placeholder="Ej. New Wine"
-            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            style={inputBase}
           />
         </label>
-        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+        <label style={{ fontSize: '12px', color: ui.textSecondary, fontWeight: 600 }}>
           Tempo (BPM)
           <input
             type="number"
@@ -493,16 +566,16 @@ export function SongSectionEditor({
               }))
             }
             placeholder="120"
-            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            style={inputBase}
           />
         </label>
-        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+        <label style={{ fontSize: '12px', color: ui.textSecondary, fontWeight: 600 }}>
           Compás
           <input
             value={draft.timeSignature ?? ''}
             onChange={(e) => updateDraft((prev) => ({ ...prev, timeSignature: e.target.value }))}
             placeholder="4/4"
-            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+            style={inputBase}
           />
         </label>
       </div>
@@ -540,8 +613,8 @@ export function SongSectionEditor({
             padding: '6px 14px',
             borderRadius: '999px',
             border: '1px dashed #2563eb',
-            background: '#eff6ff',
-            color: '#1d4ed8',
+            background: ui.pillBg,
+            color: ui.pillText,
             fontWeight: 700,
             fontSize: '12px',
             cursor: 'pointer',
@@ -563,23 +636,24 @@ export function SongSectionEditor({
         {/* Columna izquierda: bloques */}
         <div
           style={{
-            border: '1px solid #e2e8f0',
+            border: `1px solid ${ui.border}`,
             borderRadius: '16px',
             padding: '14px',
-            background: '#ffffff',
+            background: ui.surface,
             display: 'flex',
             flexDirection: 'column',
             gap: '12px',
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: '14px', color: '#0f172a' }}>Editor por secciones</strong>
+            <strong style={{ fontSize: '14px', color: ui.textPrimary }}>Editor por secciones</strong>
             <button
               type="button"
               onClick={() => setIsModalOpen(true)}
               style={{
-                border: '1px solid #cbd5e1',
-                background: '#f8fafc',
+                border: `1px solid ${ui.inputBorder}`,
+                background: ui.subtleSurface,
+                color: ui.textPrimary,
                 borderRadius: '8px',
                 padding: '4px 10px',
                 fontSize: '12px',
@@ -592,7 +666,7 @@ export function SongSectionEditor({
           </div>
 
           {draft.sections.length === 0 ? (
-            <div style={{ padding: '28px 16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+            <div style={{ padding: '28px 16px', textAlign: 'center', color: ui.textSecondary, fontSize: '13px' }}>
               No se añadieron secciones. Usa <strong>+ Añadir secciones</strong> para empezar.
             </div>
           ) : (
@@ -605,10 +679,10 @@ export function SongSectionEditor({
                   key={sec.id}
                   onClick={() => setActiveSectionId(sec.id)}
                   style={{
-                    border: `2px solid ${isActive ? '#2563eb' : '#e2e8f0'}`,
+                    border: `2px solid ${isActive ? '#2563eb' : ui.border}`,
                     borderRadius: '12px',
                     padding: '10px 12px',
-                    background: '#ffffff',
+                    background: ui.subtleSurface,
                   }}
                 >
                   <div
@@ -645,7 +719,7 @@ export function SongSectionEditor({
                           e.stopPropagation();
                           handleMoveSection(idx, -1);
                         }}
-                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                        style={{ padding: '2px 7px', borderRadius: '6px', border: `1px solid ${ui.inputBorder}`, background: ui.surface, color: ui.textPrimary, cursor: 'pointer' }}
                       >
                         ↑
                       </button>
@@ -656,7 +730,7 @@ export function SongSectionEditor({
                           e.stopPropagation();
                           handleMoveSection(idx, 1);
                         }}
-                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                        style={{ padding: '2px 7px', borderRadius: '6px', border: `1px solid ${ui.inputBorder}`, background: ui.surface, color: ui.textPrimary, cursor: 'pointer' }}
                       >
                         ↓
                       </button>
@@ -666,7 +740,14 @@ export function SongSectionEditor({
                           e.stopPropagation();
                           handleRemoveSection(sec.id);
                         }}
-                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #fecaca', color: '#b91c1c', background: '#fef2f2', cursor: 'pointer' }}
+                        style={{
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          border: `1px solid ${ui.dangerBorder}`,
+                          color: ui.dangerText,
+                          background: ui.dangerBg,
+                          cursor: 'pointer',
+                        }}
                       >
                         ×
                       </button>
@@ -687,9 +768,10 @@ export function SongSectionEditor({
                       resize: 'vertical',
                       border: 'none',
                       outline: 'none',
+                      background: 'transparent',
                       fontSize: '14px',
                       lineHeight: 1.5,
-                      color: '#0f172a',
+                      color: ui.textPrimary,
                       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                     }}
                   />
@@ -706,12 +788,12 @@ export function SongSectionEditor({
               gap: '8px',
               padding: '10px 12px',
               borderRadius: '14px',
-              border: '1px solid #e2e8f0',
-              background: '#f8fafc',
+              border: `1px solid ${ui.border}`,
+              background: ui.subtleSurface,
             }}
           >
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>Acorde</span>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: ui.textMuted }}>Acorde</span>
 
               <select
                 aria-label="Raíz del acorde"
@@ -720,9 +802,9 @@ export function SongSectionEditor({
                 style={{
                   padding: '5px 8px',
                   borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#0f172a',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
+                  color: ui.textPrimary,
                   fontSize: '12px',
                   fontWeight: 700,
                 }}
@@ -741,9 +823,9 @@ export function SongSectionEditor({
                 style={{
                   padding: '5px 8px',
                   borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#0f172a',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
+                  color: ui.textPrimary,
                   fontSize: '12px',
                   fontWeight: 700,
                 }}
@@ -762,9 +844,9 @@ export function SongSectionEditor({
                 style={{
                   padding: '5px 8px',
                   borderRadius: '8px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#0f172a',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
+                  color: ui.textPrimary,
                   fontSize: '12px',
                   fontWeight: 700,
                 }}
@@ -801,9 +883,9 @@ export function SongSectionEditor({
                 onClick={handleUndoActiveSection}
                 style={{
                   marginLeft: 'auto',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  color: '#334155',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
+                  color: ui.textMuted,
                   borderRadius: '8px',
                   padding: '5px 10px',
                   fontSize: '12px',
@@ -817,7 +899,7 @@ export function SongSectionEditor({
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: ui.textSecondary }}>
                 {currentKey ? `${currentKey}:` : 'Sugeridos:'}
               </span>
 
@@ -828,13 +910,13 @@ export function SongSectionEditor({
                   disabled={draft.sections.length === 0}
                   onClick={() => insertChordAtCursor(`[${chord}]`)}
                   style={{
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
+                    border: `1px solid ${ui.inputBorder}`,
+                    background: ui.surface,
                     borderRadius: '999px',
                     padding: '4px 10px',
                     fontSize: '12px',
                     fontWeight: 700,
-                    color: '#0f172a',
+                    color: ui.textPrimary,
                     cursor: draft.sections.length === 0 ? 'not-allowed' : 'pointer',
                     opacity: draft.sections.length === 0 ? 0.5 : 1,
                   }}
@@ -848,13 +930,13 @@ export function SongSectionEditor({
                 disabled={draft.sections.length === 0}
                 onClick={() => insertChordAtCursor('[]')}
                 style={{
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
                   borderRadius: '999px',
                   padding: '4px 10px',
                   fontSize: '12px',
                   fontWeight: 700,
-                  color: '#334155',
+                  color: ui.textMuted,
                   cursor: draft.sections.length === 0 ? 'not-allowed' : 'pointer',
                   opacity: draft.sections.length === 0 ? 0.5 : 1,
                 }}
@@ -868,21 +950,21 @@ export function SongSectionEditor({
         {/* Columna derecha: Vista previa */}
         <div
           style={{
-            border: '1px solid #e2e8f0',
+            border: `1px solid ${ui.border}`,
             borderRadius: '16px',
             padding: '18px',
-            background: '#ffffff',
+            background: ui.surface,
             display: 'flex',
             flexDirection: 'column',
             gap: '14px',
           }}
         >
           <div>
-            <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700 }}>Vista previa</div>
-            <h3 style={{ margin: '4px 0 2px', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
+            <div style={{ fontSize: '12px', color: ui.textSecondary, fontWeight: 700 }}>Vista previa</div>
+            <h3 style={{ margin: '4px 0 2px', fontSize: '20px', fontWeight: 800, color: ui.textPrimary }}>
               {draft.title || 'Canción sin título'}
             </h3>
-            <div style={{ fontSize: '12px', color: '#64748b' }}>
+            <div style={{ fontSize: '12px', color: ui.textSecondary }}>
               {[draft.artist, draft.key && `Tono: ${draft.key}`, draft.tempo && `${draft.tempo} BPM`, draft.timeSignature]
                 .filter(Boolean)
                 .join(' · ')}
@@ -890,7 +972,7 @@ export function SongSectionEditor({
           </div>
 
           {draft.sections.length === 0 ? (
-            <div style={{ color: '#94a3b8', fontSize: '13px' }}>Aún no hay nada que previsualizar.</div>
+            <div style={{ color: ui.textSecondary, fontSize: '13px' }}>Aún no hay nada que previsualizar.</div>
           ) : (
             draft.sections.map((sec) => {
               const meta = getCatalogMeta(sec.kind);
@@ -898,10 +980,10 @@ export function SongSectionEditor({
                 <section
                   key={sec.id}
                   style={{
-                    border: '1px solid #e2e8f0',
+                    border: `1px solid ${ui.border}`,
                     borderRadius: '12px',
                     padding: '12px 14px',
-                    background: '#f8fafc',
+                    background: ui.subtleSurface,
                   }}
                 >
                   <div style={{ marginBottom: '8px' }}>
@@ -920,7 +1002,7 @@ export function SongSectionEditor({
                       {sec.code} · {sec.label}
                     </span>
                   </div>
-                  {renderChordProLines(sec.chordPro)}
+                  {renderChordProLines(sec.chordPro, isDark)}
                 </section>
               );
             })
@@ -931,6 +1013,7 @@ export function SongSectionEditor({
       {/* Modal: Añadir nuevas secciones */}
       {isModalOpen && (
         <div
+          onClick={() => setIsModalOpen(false)}
           style={{
             position: 'fixed',
             inset: 0,
@@ -942,10 +1025,13 @@ export function SongSectionEditor({
           }}
         >
           <div
+            onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
               maxWidth: '460px',
-              background: '#ffffff',
+              background: ui.surface,
+              color: ui.textPrimary,
+              border: `1px solid ${ui.border}`,
               borderRadius: '18px',
               padding: '20px',
               boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
@@ -959,7 +1045,7 @@ export function SongSectionEditor({
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                style={{ border: 'none', background: 'transparent', fontSize: '18px', cursor: 'pointer' }}
+                style={{ border: 'none', background: 'transparent', color: ui.textSecondary, fontSize: '18px', cursor: 'pointer' }}
               >
                 ×
               </button>
@@ -973,7 +1059,9 @@ export function SongSectionEditor({
               style={{
                 padding: '9px 12px',
                 borderRadius: '10px',
-                border: '1px solid #cbd5e1',
+                border: `1px solid ${ui.inputBorder}`,
+                background: ui.subtleSurface,
+                color: ui.textPrimary,
                 fontSize: '14px',
               }}
             />
@@ -990,8 +1078,8 @@ export function SongSectionEditor({
                       justifyContent: 'space-between',
                       padding: '8px 10px',
                       borderRadius: '10px',
-                      border: `1px solid ${checked ? '#93c5fd' : '#e2e8f0'}`,
-                      background: checked ? '#eff6ff' : '#ffffff',
+                      border: `1px solid ${checked ? '#2563eb' : ui.border}`,
+                      background: checked ? ui.pillBg : ui.subtleSurface,
                       cursor: 'pointer',
                     }}
                   >
@@ -1012,7 +1100,7 @@ export function SongSectionEditor({
                       >
                         {item.code}
                       </span>
-                      <span style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a' }}>{item.label}</span>
+                      <span style={{ fontWeight: 700, fontSize: '14px', color: ui.textPrimary }}>{item.label}</span>
                     </span>
 
                     <input
@@ -1032,8 +1120,9 @@ export function SongSectionEditor({
                 style={{
                   padding: '8px 14px',
                   borderRadius: '10px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
+                  border: `1px solid ${ui.inputBorder}`,
+                  background: ui.surface,
+                  color: ui.textMuted,
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}

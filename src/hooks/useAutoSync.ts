@@ -28,8 +28,10 @@ export function useAutoSync({ enabled, intervalMs = 8000, onSync }: UseAutoSyncO
   useEffect(() => {
     if (!enabled) return;
 
+    let cancelled = false;
+
     const tick = async () => {
-      if (runningRef.current) return;
+      if (cancelled || runningRef.current) return;
       if (document.visibilityState !== 'visible') return;
       if (isUserEditingForm()) return;
 
@@ -54,6 +56,7 @@ export function useAutoSync({ enabled, intervalMs = 8000, onSync }: UseAutoSyncO
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
