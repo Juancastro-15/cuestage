@@ -57,12 +57,25 @@ function escapeHtml(text: string): string {
 export function songToExportItem(song: CueStageSong, time?: string): ExportSetlistItem {
   const sectionById = new Map(song.sections.map((sec) => [sec.id, sec]));
 
+  const validArrangement = (song.arrangement ?? []).filter((ref) =>
+    sectionById.has(ref.sectionId)
+  );
+
+  const dedupedArrangement = validArrangement.filter((ref, idx) => {
+    if (idx === 0) return true;
+    const prev = validArrangement[idx - 1];
+    const hasExplicitRepeat =
+      (ref.repeat !== undefined && ref.repeat > 1) ||
+      (prev.repeat !== undefined && prev.repeat > 1);
+    return !(prev.sectionId === ref.sectionId && !hasExplicitRepeat);
+  });
+
   const sections: ExportSongSection[] =
-    song.arrangement && song.arrangement.length > 0
-      ? song.arrangement.map((ref) => {
-          const sec = sectionById.get(ref.sectionId);
+    dedupedArrangement.length > 0
+      ? dedupedArrangement.map((ref) => {
+          const sec = sectionById.get(ref.sectionId)!;
           return {
-            label: sec?.label ?? ref.sectionId,
+            label: sec.label,
             repeat: ref.repeat,
           };
         })

@@ -99,6 +99,8 @@ export async function GET(
         s.bpm,
         s.time_signature,
         s.content_chordpro,
+        s.sections_json,
+        s.arrangement_json,
         s.general_notes
       FROM setlist_items si
       INNER JOIN songs s ON s.id = si.song_id
@@ -128,6 +130,8 @@ export async function GET(
         director_cues: row.director_cues,
         general_notes: row.general_notes,
         content_chordpro: transposedChordpro,
+        sections_json: row.sections_json ?? null,
+        arrangement_json: row.arrangement_json ?? null,
       };
     });
 
