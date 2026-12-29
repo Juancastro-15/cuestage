@@ -27,16 +27,27 @@ import { NewSongSplitButton } from '@/components/NewSongSplitButton';
 import { RolesPermissionsModal } from '@/components/RolesPermissionsModal';
 import { ScheduleCalendar } from '@/components/ScheduleCalendar';
 import { SettingsModal } from '@/components/SettingsModal';
+import { SongSectionEditor } from '@/components/SongSectionEditor';
 import { SubmitToLibraryModal } from '@/components/SubmitToLibraryModal';
 import { TunerDrawer } from '@/components/TunerDrawer';
 import { type ResolvedTheme, useCueStageSettings } from '@/hooks/useCueStageSettings';
+import { exportSetlistToPdf, songToExportItem } from '@/lib/export-setlist-pdf';
 import {
   hasGroupPermission,
   normalizeGroupRole,
   ROLE_LABELS,
   type GroupRole,
 } from '@/lib/group-permissions';
+import {
+  migrateLegacyChordProToSections,
+  sectionsToLegacyChordPro,
+} from '@/lib/song-structure-migration';
 import { transposeChordPro } from '@/lib/transpose';
+import type {
+  CueStageSong,
+  SetlistStructureRef,
+  SongSectionBlock,
+} from '@/types/song-structure';
 
 const MUSICAL_KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
@@ -70,6 +81,18 @@ function toLocalDateIso(date = new Date()): string {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function formatEventDateLabel(eventDate: string | null): string {
+  if (!eventDate) return 'Sin fecha';
+  const isoMatch = eventDate.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!isoMatch) return eventDate.slice(0, 10);
+  const dt = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+  return new Intl.DateTimeFormat('es-CO', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(dt);
 }
 
 type UserRole = GroupRole | 'director' | 'musico';
@@ -152,6 +175,8 @@ interface SetlistItemView {
   director_cues: string | null;
   general_notes: string | null;
   content_chordpro: string;
+  sections_json?: SongSectionBlock[] | null;
+  arrangement_json?: SetlistStructureRef[] | null;
 }
 
 interface SongRecord {
@@ -162,11 +187,43 @@ interface SongRecord {
   bpm: number | null;
   time_signature: string;
   content_chordpro: string;
+  sections_json?: SongSectionBlock[] | null;
+  arrangement_json?: SetlistStructureRef[] | null;
   general_notes: string | null;
   source_global_song_id?: string | null;
   library_status?: 'none' | 'pending' | 'approved' | 'rejected' | null;
   has_library_submission?: boolean;
   is_favorite?: boolean;
+}
+
+function toCueStageSong(record: {
+  id: string;
+  title: string;
+  artist?: string | null;
+  original_key?: string | null;
+  bpm?: number | null;
+  time_signature?: string | null;
+  content_chordpro?: string | null;
+  sections_json?: SongSectionBlock[] | null;
+  arrangement_json?: SetlistStructureRef[] | null;
+}): CueStageSong {
+  const legacyText = record.content_chordpro ?? '';
+  const sections =
+    Array.isArray(record.sections_json) && record.sections_json.length > 0
+      ? record.sections_json
+      : migrateLegacyChordProToSections(legacyText);
+
+  return {
+    id: String(record.id),
+    title: record.title,
+    artist: record.artist ?? undefined,
+    key: record.original_key ?? undefined,
+    tempo: record.bpm ?? undefined,
+    timeSignature: record.time_signature ?? undefined,
+    sections,
+    arrangement: record.arrangement_json ?? undefined,
+    legacyChordPro: legacyText || sectionsToLegacyChordPro(sections),
+  };
 }
 
 const EVENT_META_STORAGE_KEY = 'cuestage:event_meta:v1';
@@ -185,7 +242,6 @@ const DEFAULT_EVENT_META: EventMeta = {
   coverUrl: null,
   slots: [],
 };
-
 
 function getThemePalette(theme: ResolvedTheme) {
   const isDark = theme === 'dark';
@@ -359,8 +415,10 @@ export default function CueStageHomePage() {
   const [bpmOverrideInput, setBpmOverrideInput] = useState('');
   const [cuesInput, setCuesInput] = useState('');
 
-  // Formulario crear / editar canción ChordPro
+  // Formulario crear / editar canción (por secciones o ChordPro)
   const [editingSongId, setEditingSongId] = useState<string | null>(null);
+  const [editingSongRecord, setEditingSongRecord] = useState<SongRecord | null>(null);
+  const [songEditorMode, setSongEditorMode] = useState<'sections' | 'chordpro'>('sections');
   const [syncToGlobalLibrary, setSyncToGlobalLibrary] = useState<boolean>(false);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
@@ -845,6 +903,61 @@ export default function CueStageHomePage() {
       return a.title.localeCompare(b.title, 'es');
     });
   }, [songs, songSearch, songKeyFilter, songSort, onlyFavorites, favoriteSongIds]);
+
+  const editingCueStageSong: CueStageSong | null = useMemo(() => {
+    if (!showNewSongForm || songEditorMode !== 'sections') return null;
+    if (editingSongRecord) {
+      return toCueStageSong({
+        ...editingSongRecord,
+        title: newTitle || editingSongRecord.title,
+        artist: newArtist || null,
+        original_key: newOriginalKey,
+        bpm: newBpm ? Number(newBpm) : null,
+        content_chordpro: newChordPro,
+      });
+    }
+    return {
+      id: 'draft-new-song',
+      title: newTitle,
+      artist: newArtist || undefined,
+      key: newOriginalKey,
+      tempo: newBpm ? Number(newBpm) : undefined,
+      sections: migrateLegacyChordProToSections(newChordPro),
+      legacyChordPro: newChordPro,
+    };
+  }, [
+    showNewSongForm,
+    songEditorMode,
+    editingSongRecord,
+    newTitle,
+    newArtist,
+    newOriginalKey,
+    newBpm,
+    newChordPro,
+  ]);
+
+  function handleExportActiveEventPdf() {
+    if (!activeEvent) return;
+    exportSetlistToPdf({
+      eventTitle: activeEvent.name,
+      eventDate: `${formatEventDateLabel(activeEvent.event_date)} · ${activeEventMeta.time}`,
+      groupName: activeGroup?.name,
+      items: items.map((item) => {
+        const songObj = toCueStageSong({
+          id: item.song_id,
+          title: item.title,
+          artist: item.artist,
+          original_key: item.effective_key,
+          bpm: item.effective_bpm,
+          time_signature: item.time_signature,
+          content_chordpro: item.content_chordpro,
+          sections_json: item.sections_json,
+          arrangement_json: item.arrangement_json,
+        });
+        return songToExportItem(songObj, activeEventMeta.time);
+      }),
+    });
+  }
 
   async function loadGroupMembers(groupId: string) {
     if (!groupId) {
@@ -1730,12 +1843,14 @@ export default function CueStageHomePage() {
 
   function startEditingSong(song: SongRecord) {
     setEditingSongId(song.id);
+    setEditingSongRecord(song);
     setNewTitle(song.title);
     setNewArtist(song.artist ?? '');
     setNewOriginalKey(song.original_key);
     setNewBpm(song.bpm ? String(song.bpm) : '');
     setNewChordPro(song.content_chordpro);
     setSyncToGlobalLibrary(canSyncGlobal && Boolean(song.source_global_song_id));
+    setSongEditorMode('sections');
     setShowNewSongForm(true);
     setSongsSubTab('repertorio');
     setActiveNav('canciones');
@@ -1743,6 +1858,7 @@ export default function CueStageHomePage() {
 
   function resetSongForm() {
     setEditingSongId(null);
+    setEditingSongRecord(null);
     setSyncToGlobalLibrary(false);
     setNewTitle('');
     setNewArtist('');
@@ -1776,6 +1892,7 @@ export default function CueStageHomePage() {
         setNewBpm(tempoMatch[1]);
       }
       setNewChordPro(cleanedChordPro || raw.trim());
+      setSongEditorMode('chordpro');
       setShowNewSongForm(true);
       setSongsSubTab('repertorio');
       setActiveNav('canciones');
@@ -1820,6 +1937,7 @@ export default function CueStageHomePage() {
         setNewBpm(song.bpm);
       }
       setNewChordPro(song.chordpro);
+      setSongEditorMode('chordpro');
       setShowNewSongForm(true);
       setSongsSubTab('repertorio');
       setActiveNav('canciones');
@@ -1829,9 +1947,16 @@ export default function CueStageHomePage() {
     }
   }
 
-  async function handleSubmitSongForm(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newTitle.trim() || !newChordPro.trim() || !canManageSongs || !selectedGroupId) return;
+  async function persistSongPayload(payload: {
+    title: string;
+    artist: string | null;
+    original_key: string;
+    bpm: number | null;
+    content_chordpro: string;
+    sections_json: SongSectionBlock[];
+    arrangement_json?: SetlistStructureRef[] | null;
+  }) {
+    if (!canManageSongs || !selectedGroupId) return;
 
     if (editingSongId) {
       const shouldSyncGlobal = canSyncGlobal && syncToGlobalLibrary;
@@ -1839,11 +1964,7 @@ export default function CueStageHomePage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: newTitle.trim(),
-          artist: newArtist.trim() || null,
-          original_key: newOriginalKey,
-          bpm: newBpm ? Number(newBpm) : null,
-          content_chordpro: newChordPro,
+          ...payload,
           sync_global: shouldSyncGlobal,
         }),
       });
@@ -1861,7 +1982,11 @@ export default function CueStageHomePage() {
         } else {
           setStatusMessage('Canción actualizada en el repertorio');
         }
-        await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
+        await loadGroupContent(
+          selectedGroupId,
+          selectedSetlistId || undefined,
+          selectedSetlistId || undefined
+        );
       }
       return;
     }
@@ -1870,11 +1995,7 @@ export default function CueStageHomePage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: newTitle.trim(),
-        artist: newArtist.trim() || null,
-        original_key: newOriginalKey,
-        bpm: newBpm ? Number(newBpm) : null,
-        content_chordpro: newChordPro,
+        ...payload,
         group_id: selectedGroupId,
       }),
     });
@@ -1884,9 +2005,45 @@ export default function CueStageHomePage() {
       resetSongForm();
       setShowNewSongForm(false);
       setStatusMessage(`Canción "${created.song.title}" guardada`);
-      await loadGroupContent(selectedGroupId, selectedSetlistId || undefined, selectedSetlistId || undefined);
+      await loadGroupContent(
+        selectedGroupId,
+        selectedSetlistId || undefined,
+        selectedSetlistId || undefined
+      );
       setSongToAddId(created.song.id);
     }
+  }
+
+  async function handleSubmitSongForm(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTitle.trim() || !newChordPro.trim() || !canManageSongs || !selectedGroupId) return;
+    const sections = migrateLegacyChordProToSections(newChordPro);
+
+    await persistSongPayload({
+      title: newTitle.trim(),
+      artist: newArtist.trim() || null,
+      original_key: newOriginalKey,
+      bpm: newBpm ? Number(newBpm) : null,
+      content_chordpro: newChordPro,
+      sections_json: sections,
+      arrangement_json: editingSongRecord?.arrangement_json ?? null,
+    });
+  }
+
+  async function handleSaveSectionEditorSong(updated: CueStageSong) {
+    const title = updated.title.trim() || 'Canción sin título';
+    const chordPro =
+      updated.legacyChordPro?.trim() || sectionsToLegacyChordPro(updated.sections);
+
+    await persistSongPayload({
+      title,
+      artist: updated.artist?.trim() || null,
+      original_key: updated.key?.trim() || newOriginalKey || 'G',
+      bpm: typeof updated.tempo === 'number' ? updated.tempo : null,
+      content_chordpro: chordPro,
+      sections_json: updated.sections,
+      arrangement_json: updated.arrangement ?? null,
+    });
   }
 
   async function handleDeleteSong(songId: string, title: string) {
@@ -2888,6 +3045,7 @@ export default function CueStageHomePage() {
                   type="button"
                   onClick={() => {
                     resetSongForm();
+                    setSongEditorMode('sections');
                     setEventBuilderOpen(false);
                     setSongsSubTab('repertorio');
                     setActiveNav('canciones');
@@ -3062,6 +3220,7 @@ export default function CueStageHomePage() {
                       type="button"
                       onClick={() => {
                         resetSongForm();
+                        setSongEditorMode('sections');
                         setSongsSubTab('repertorio');
                         setActiveNav('canciones');
                         setShowNewSongForm(true);
@@ -3070,7 +3229,7 @@ export default function CueStageHomePage() {
                     >
                       <div style={{ fontWeight: 800, fontSize: '14px' }}>Añadir canciones</div>
                       <div style={{ fontSize: '12px', color: palette.textSecondary, marginTop: '4px' }}>
-                        Escribe o importa ChordPro / PDF
+                        Edita por secciones o importa ChordPro / PDF
                       </div>
                     </button>
 
@@ -3559,6 +3718,21 @@ export default function CueStageHomePage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={handleExportActiveEventPdf}
+                          style={{
+                            backgroundColor: palette.cardStyle.backgroundColor as string,
+                            color: palette.textPrimary,
+                            border: `1px solid ${palette.borderColor}`,
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Descargar PDF
+                        </button>
                         <button
                           type="button"
                           onClick={() => setEventSubView((v) => (v === 'setlist' ? 'overview' : 'setlist'))}
@@ -4255,6 +4429,7 @@ export default function CueStageHomePage() {
                     isDark={palette.isDark}
                     onAddManual={() => {
                       resetSongForm();
+                      setSongEditorMode('sections');
                       setShowNewSongForm(true);
                     }}
                     onImportChordProFile={handleImportChordProFile}
@@ -4279,8 +4454,7 @@ export default function CueStageHomePage() {
               ) : (
                 <>
                   {canManageSongs && showNewSongForm && (
-                    <form
-                      onSubmit={handleSubmitSongForm}
+                    <section
                       style={{
                         ...palette.cardStyle,
                         padding: '18px',
@@ -4289,104 +4463,166 @@ export default function CueStageHomePage() {
                         gap: '12px',
                       }}
                     >
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
-                        <input placeholder="Título de la canción *" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required style={palette.inputStyle} />
-                        <input placeholder="Artista / Banda" value={newArtist} onChange={(e) => setNewArtist(e.target.value)} style={palette.inputStyle} />
-                        <select value={newOriginalKey} onChange={(e) => setNewOriginalKey(e.target.value)} style={palette.inputStyle}>
-                          {MUSICAL_KEYS.map((k) => (
-                            <option key={k} value={k}>Tono original: {k}</option>
-                          ))}
-                        </select>
-                        <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
-                      </div>
-
-                      <ChordEditorToolbar
-                        textareaRef={chordTextareaRef}
-                        value={newChordPro}
-                        onChange={setNewChordPro}
-                        originalKey={newOriginalKey}
-                        theme={resolvedTheme}
-                      />
-                      <textarea
-                        ref={chordTextareaRef}
-                        value={newChordPro}
-                        onChange={(e) => setNewChordPro(e.target.value)}
-                        rows={5}
-                        required
-                        className="mono"
-                        style={{ ...palette.inputStyle, fontSize: '13px', lineHeight: 1.5 }}
-                      />
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <div style={{ display: 'inline-flex', gap: '6px', backgroundColor: palette.segmentedBg, padding: '4px', borderRadius: '10px', border: `1px solid ${palette.borderColor}` }}>
                           <button
-                            type="submit"
+                            type="button"
+                            onClick={() => setSongEditorMode('sections')}
                             style={{
-                              backgroundColor: '#4f46e5',
-                              color: '#ffffff',
+                              padding: '6px 12px',
+                              borderRadius: '7px',
                               border: 'none',
-                              padding: '10px 16px',
-                              borderRadius: '9px',
                               fontWeight: 700,
+                              fontSize: '12px',
+                              cursor: 'pointer',
+                              backgroundColor: songEditorMode === 'sections' ? palette.segmentedActiveBg : 'transparent',
+                              color: songEditorMode === 'sections' ? palette.textPrimary : palette.textSecondary,
+                            }}
+                          >
+                            Editor por secciones
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSongEditorMode('chordpro')}
+                            style={{
+                              padding: '6px 12px',
+                              borderRadius: '7px',
+                              border: 'none',
+                              fontWeight: 700,
+                              fontSize: '12px',
+                              cursor: 'pointer',
+                              backgroundColor: songEditorMode === 'chordpro' ? palette.segmentedActiveBg : 'transparent',
+                              color: songEditorMode === 'chordpro' ? palette.textPrimary : palette.textSecondary,
+                            }}
+                          >
+                            ChordPro clásico
+                          </button>
+                        </div>
+
+                        {editingSongId && canSyncGlobal && (
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
                               fontSize: '13px',
+                              fontWeight: 600,
+                              color: palette.textMuted,
                               cursor: 'pointer',
                             }}
                           >
-                            {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
-                          </button>
+                            <input
+                              type="checkbox"
+                              checked={syncToGlobalLibrary}
+                              onChange={(e) => setSyncToGlobalLibrary(e.target.checked)}
+                            />
+                            Actualizar también en Biblioteca Global
+                          </label>
+                        )}
+                      </div>
 
-                          {editingSongId && canSyncGlobal && (
-                            <label
+                      {songEditorMode === 'sections' && editingCueStageSong ? (
+                        <SongSectionEditor
+                          song={editingCueStageSong}
+                          onChange={(next) => {
+                            setNewTitle(next.title);
+                            setNewArtist(next.artist ?? '');
+                            if (next.key) setNewOriginalKey(next.key);
+                            setNewBpm(next.tempo ? String(next.tempo) : '');
+                            if (next.legacyChordPro !== undefined) {
+                              setNewChordPro(next.legacyChordPro);
+                            }
+                          }}
+                          onSave={(next) => {
+                            void handleSaveSectionEditorSong(next);
+                          }}
+                          onCancel={() => {
+                            resetSongForm();
+                            setShowNewSongForm(false);
+                          }}
+                        />
+                      ) : (
+                        <form
+                          onSubmit={handleSubmitSongForm}
+                          style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+                        >
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
+                            <input placeholder="Título de la canción *" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} required style={palette.inputStyle} />
+                            <input placeholder="Artista / Banda" value={newArtist} onChange={(e) => setNewArtist(e.target.value)} style={palette.inputStyle} />
+                            <select value={newOriginalKey} onChange={(e) => setNewOriginalKey(e.target.value)} style={palette.inputStyle}>
+                              {MUSICAL_KEYS.map((k) => (
+                                <option key={k} value={k}>Tono original: {k}</option>
+                              ))}
+                            </select>
+                            <input type="number" placeholder="BPM" value={newBpm} onChange={(e) => setNewBpm(e.target.value)} style={palette.inputStyle} />
+                          </div>
+
+                          <ChordEditorToolbar
+                            textareaRef={chordTextareaRef}
+                            value={newChordPro}
+                            onChange={setNewChordPro}
+                            originalKey={newOriginalKey}
+                            theme={resolvedTheme}
+                          />
+                          <textarea
+                            ref={chordTextareaRef}
+                            value={newChordPro}
+                            onChange={(e) => setNewChordPro(e.target.value)}
+                            rows={5}
+                            required
+                            className="mono"
+                            style={{ ...palette.inputStyle, fontSize: '13px', lineHeight: 1.5 }}
+                          />
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                            <button
+                              type="submit"
                               style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '6px',
+                                backgroundColor: '#4f46e5',
+                                color: '#ffffff',
+                                border: 'none',
+                                padding: '10px 16px',
+                                borderRadius: '9px',
+                                fontWeight: 700,
                                 fontSize: '13px',
-                                fontWeight: 600,
-                                color: palette.textMuted,
                                 cursor: 'pointer',
                               }}
                             >
-                              <input
-                                type="checkbox"
-                                checked={syncToGlobalLibrary}
-                                onChange={(e) => setSyncToGlobalLibrary(e.target.checked)}
-                              />
-                              Actualizar también en Biblioteca Global
-                            </label>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowSongPreview((v) => !v)}
-                          style={{
-                            backgroundColor: palette.subtleSurface,
-                            color: palette.textMuted,
-                            border: `1px solid ${palette.secondaryBtnBorder}`,
-                            padding: '9px 14px',
-                            borderRadius: '9px',
-                            fontWeight: 700,
-                            fontSize: '13px',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
-                        </button>
-                      </div>
+                              {editingSongId ? 'Actualizar canción' : 'Guardar en repertorio'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowSongPreview((v) => !v)}
+                              style={{
+                                backgroundColor: palette.subtleSurface,
+                                color: palette.textMuted,
+                                border: `1px solid ${palette.secondaryBtnBorder}`,
+                                padding: '9px 14px',
+                                borderRadius: '9px',
+                                fontWeight: 700,
+                                fontSize: '13px',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {showSongPreview ? 'Ocultar vista previa' : 'Ver vista previa'}
+                            </button>
+                          </div>
 
-                      {showSongPreview && (
-                        <div
-                          style={{
-                            padding: '14px 16px',
-                            borderRadius: '12px',
-                            backgroundColor: palette.subtleSurface,
-                            border: `1px solid ${palette.borderColor}`,
-                          }}
-                        >
-                          <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} chordColor={activeChordColor} />
-                        </div>
+                          {showSongPreview && (
+                            <div
+                              style={{
+                                padding: '14px 16px',
+                                borderRadius: '12px',
+                                backgroundColor: palette.subtleSurface,
+                                border: `1px solid ${palette.borderColor}`,
+                              }}
+                            >
+                              <ChordProRenderer chordpro={newChordPro} theme={resolvedTheme} fontSizePx={19} chordColor={activeChordColor} />
+                            </div>
+                          )}
+                        </form>
                       )}
-                    </form>
+                    </section>
                   )}
 
                   <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>

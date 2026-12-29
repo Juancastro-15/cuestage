@@ -1,0 +1,817 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { CueStageSong, SectionKind, SongSectionBlock } from '@/types/song-structure';
+import { sectionsToLegacyChordPro } from '@/lib/song-structure-migration';
+
+interface SectionCatalogItem {
+  kind: SectionKind;
+  code: string;
+  label: string;
+  badgeBg: string;
+  badgeText: string;
+  badgeBorder: string;
+}
+
+const SECTION_CATALOG: SectionCatalogItem[] = [
+  { kind: 'V',  code: 'V',  label: 'Estrofa',      badgeBg: '#eff6ff', badgeText: '#1d4ed8', badgeBorder: '#93c5fd' },
+  { kind: 'C',  code: 'C',  label: 'Coro',         badgeBg: '#fff7ed', badgeText: '#c2410c', badgeBorder: '#fdba74' },
+  { kind: 'PC', code: 'PC', label: 'Pre-Coro',     badgeBg: '#fdf2f8', badgeText: '#be185d', badgeBorder: '#f9a8d4' },
+  { kind: 'P',  code: 'P',  label: 'Puente',       badgeBg: '#eef2ff', badgeText: '#4338ca', badgeBorder: '#a5b4fc' },
+  { kind: 'IN', code: 'IN', label: 'Intro',        badgeBg: '#f0fdf4', badgeText: '#15803d', badgeBorder: '#86efac' },
+  { kind: 'I',  code: 'I',  label: 'Instrumental', badgeBg: '#ecfeff', badgeText: '#0e7490', badgeBorder: '#67e8f9' },
+  { kind: 'T',  code: 'T',  label: 'Turnaround',   badgeBg: '#fefce8', badgeText: '#a16207', badgeBorder: '#fde047' },
+  { kind: 'O',  code: 'O',  label: 'Outro',        badgeBg: '#faf5ff', badgeText: '#7e22ce', badgeBorder: '#d8b4fe' },
+  { kind: 'F',  code: 'F',  label: 'Final',        badgeBg: '#f1f5f9', badgeText: '#334155', badgeBorder: '#cbd5e1' },
+];
+
+const QUICK_CHORDS = ['C', 'F', 'G', 'Am', 'Dm'];
+
+function getCatalogMeta(kind: SectionKind): SectionCatalogItem {
+  return SECTION_CATALOG.find((item) => item.kind === kind) ?? SECTION_CATALOG[0];
+}
+
+function createId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sec-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `sec-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Convierte líneas tipo "[G]Hola [Am]mundo" en pares de acordes + letra para la vista previa. */
+function renderChordProLines(chordPro: string) {
+  const lines = chordPro.split('\n');
+
+  return lines.map((line, lineIdx) => {
+    const tokens: Array<{ chord: string; lyric: string }> = [];
+    const regex = /\[([^\]]+)\]([^\[]*)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    const leadingText = line.match(/^([^\[]+)/)?.[1];
+    if (leadingText) {
+      tokens.push({ chord: '', lyric: leadingText });
+      lastIndex = leadingText.length;
+    }
+
+    regex.lastIndex = lastIndex;
+    while ((match = regex.exec(line)) !== null) {
+      tokens.push({ chord: match[1].trim(), lyric: match[2] ?? '' });
+    }
+
+    if (tokens.length === 0) {
+      return (
+        <div key={lineIdx} style={{ minHeight: '20px', fontSize: '14px', color: '#334155' }}>
+          {line || '\u00A0'}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={lineIdx}
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-end',
+          gap: '2px',
+          marginBottom: '6px',
+        }}
+      >
+        {tokens.map((tok, i) => (
+          <span key={i} style={{ display: 'inline-flex', flexDirection: 'column' }}>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 700,
+                color: '#2563eb',
+                minHeight: '15px',
+                paddingRight: '4px',
+              }}
+            >
+              {tok.chord || '\u00A0'}
+            </span>
+            <span style={{ fontSize: '14px', color: '#0f172a', whiteSpace: 'pre' }}>
+              {tok.lyric || ' '}
+            </span>
+          </span>
+        ))}
+      </div>
+    );
+  });
+}
+
+interface SongSectionEditorProps {
+  song: CueStageSong;
+  onChange?: (nextSong: CueStageSong) => void;
+  onSave?: (nextSong: CueStageSong) => void;
+  onCancel?: () => void;
+}
+
+export function SongSectionEditor({
+  song,
+  onChange,
+  onSave,
+  onCancel,
+}: SongSectionEditorProps) {
+  const [draft, setDraft] = useState<CueStageSong>(song);
+  const [activeSectionId, setActiveSectionId] = useState<string>(song.sections[0]?.id ?? '');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedKinds, setSelectedKinds] = useState<SectionKind[]>(['V']);
+  const [dirty, setDirty] = useState(false);
+
+  const textareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+
+  useEffect(() => {
+    setDraft(song);
+    setActiveSectionId(song.sections[0]?.id ?? '');
+    setDirty(false);
+  }, [song.id]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return SECTION_CATALOG;
+    return SECTION_CATALOG.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q)
+    );
+  }, [searchQuery]);
+
+  function updateDraft(updater: (prev: CueStageSong) => CueStageSong) {
+    setDraft((prev) => {
+      const next = updater(prev);
+      const synced: CueStageSong = {
+        ...next,
+        legacyChordPro: sectionsToLegacyChordPro(next.sections),
+      };
+      onChange?.(synced);
+      return synced;
+    });
+    setDirty(true);
+  }
+
+  function toggleKindSelection(kind: SectionKind) {
+    setSelectedKinds((prev) =>
+      prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind]
+    );
+  }
+
+  function handleAddSelectedSections() {
+    if (selectedKinds.length === 0) return;
+
+    const created: SongSectionBlock[] = [];
+    updateDraft((prev) => {
+      const counts = new Map<SectionKind, number>();
+      for (const sec of prev.sections) {
+        counts.set(sec.kind, (counts.get(sec.kind) ?? 0) + 1);
+      }
+
+      for (const kind of selectedKinds) {
+        const meta = getCatalogMeta(kind);
+        const nextNum = (counts.get(kind) ?? 0) + 1;
+        counts.set(kind, nextNum);
+
+        created.push({
+          id: createId(),
+          kind,
+          code: nextNum > 1 ? `${meta.code}${nextNum}` : meta.code,
+          label: nextNum > 1 ? `${meta.label} ${nextNum}` : meta.label,
+          chordPro: '',
+        });
+      }
+
+      return {
+        ...prev,
+        sections: [...prev.sections, ...created],
+      };
+    });
+
+    if (created[0]) {
+      setActiveSectionId(created[0].id);
+    }
+    setIsModalOpen(false);
+    setSearchQuery('');
+  }
+
+  function handleSectionTextChange(sectionId: string, value: string) {
+    updateDraft((prev) => ({
+      ...prev,
+      sections: prev.sections.map((sec) =>
+        sec.id === sectionId ? { ...sec, chordPro: value } : sec
+      ),
+    }));
+  }
+
+  function handleMoveSection(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    updateDraft((prev) => {
+      if (target < 0 || target >= prev.sections.length) return prev;
+      const copy = [...prev.sections];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return { ...prev, sections: copy };
+    });
+  }
+
+  function handleRemoveSection(sectionId: string) {
+    updateDraft((prev) => {
+      const nextSections = prev.sections.filter((sec) => sec.id !== sectionId);
+      if (activeSectionId === sectionId) {
+        setActiveSectionId(nextSections[0]?.id ?? '');
+      }
+      return { ...prev, sections: nextSections };
+    });
+  }
+
+  function insertChordAtCursor(chordToken: string) {
+    const targetId = activeSectionId || draft.sections[0]?.id;
+    if (!targetId) return;
+
+    const textarea = textareaRefs.current[targetId];
+    const currentSec = draft.sections.find((s) => s.id === targetId);
+    if (!currentSec) return;
+
+    const start = textarea?.selectionStart ?? currentSec.chordPro.length;
+    const end = textarea?.selectionEnd ?? currentSec.chordPro.length;
+    const nextText =
+      currentSec.chordPro.slice(0, start) + chordToken + currentSec.chordPro.slice(end);
+
+    handleSectionTextChange(targetId, nextText);
+
+    requestAnimationFrame(() => {
+      const el = textareaRefs.current[targetId];
+      if (!el) return;
+      el.focus();
+      const caret = start + chordToken.length;
+      el.setSelectionRange(caret, caret);
+    });
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Barra superior */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          paddingBottom: '12px',
+          borderBottom: '1px solid #e2e8f0',
+        }}
+      >
+        <div style={{ flex: '1 1 260px' }}>
+          <input
+            type="text"
+            value={draft.title}
+            onChange={(e) => updateDraft((prev) => ({ ...prev, title: e.target.value }))}
+            placeholder="Introduce un título *"
+            style={{
+              width: '100%',
+              fontSize: '22px',
+              fontWeight: 800,
+              border: 'none',
+              outline: 'none',
+              background: 'transparent',
+              color: '#0f172a',
+            }}
+          />
+          <div style={{ fontSize: '12px', color: dirty ? '#c2410c' : '#64748b', marginTop: '2px' }}>
+            {dirty ? 'Cambios sin guardar' : 'Sincronizado'}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px' }}>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '999px',
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                color: '#334155',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Cancelar
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onSave?.(draft);
+              setDirty(false);
+            }}
+            style={{
+              padding: '8px 18px',
+              borderRadius: '999px',
+              border: 'none',
+              background: '#2563eb',
+              color: '#ffffff',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+
+      {/* Metadatos */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
+          gap: '10px',
+        }}
+      >
+        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+          Tonalidad
+          <input
+            value={draft.key ?? ''}
+            onChange={(e) => updateDraft((prev) => ({ ...prev, key: e.target.value }))}
+            placeholder="Ej. G, Bb"
+            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+          Artista
+          <input
+            value={draft.artist ?? ''}
+            onChange={(e) => updateDraft((prev) => ({ ...prev, artist: e.target.value }))}
+            placeholder="Ej. New Wine"
+            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+          Tempo (BPM)
+          <input
+            type="number"
+            value={draft.tempo ?? ''}
+            onChange={(e) =>
+              updateDraft((prev) => ({
+                ...prev,
+                tempo: e.target.value ? Number(e.target.value) : undefined,
+              }))
+            }
+            placeholder="120"
+            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ fontSize: '12px', color: '#475569', fontWeight: 600 }}>
+          Compás
+          <input
+            value={draft.timeSignature ?? ''}
+            onChange={(e) => updateDraft((prev) => ({ ...prev, timeSignature: e.target.value }))}
+            placeholder="4/4"
+            style={{ display: 'block', width: '100%', marginTop: '4px', padding: '7px 10px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+          />
+        </label>
+      </div>
+
+      {/* Cinta de estructura */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+        {draft.sections.map((sec) => {
+          const meta = getCatalogMeta(sec.kind);
+          const isActive = sec.id === activeSectionId;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => setActiveSectionId(sec.id)}
+              style={{
+                padding: '5px 12px',
+                borderRadius: '999px',
+                border: `1.5px solid ${isActive ? '#2563eb' : meta.badgeBorder}`,
+                background: meta.badgeBg,
+                color: meta.badgeText,
+                fontWeight: 800,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              {sec.code}
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => setIsModalOpen(true)}
+          style={{
+            padding: '6px 14px',
+            borderRadius: '999px',
+            border: '1px dashed #2563eb',
+            background: '#eff6ff',
+            color: '#1d4ed8',
+            fontWeight: 700,
+            fontSize: '12px',
+            cursor: 'pointer',
+          }}
+        >
+          + Añadir secciones
+        </button>
+      </div>
+
+      {/* Split: Editor + Vista previa */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+          gap: '16px',
+          alignItems: 'start',
+        }}
+      >
+        {/* Columna izquierda: bloques */}
+        <div
+          style={{
+            border: '1px solid #e2e8f0',
+            borderRadius: '16px',
+            padding: '14px',
+            background: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: '14px', color: '#0f172a' }}>Editor por secciones</strong>
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              style={{
+                border: '1px solid #cbd5e1',
+                background: '#f8fafc',
+                borderRadius: '8px',
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              + Sección
+            </button>
+          </div>
+
+          {draft.sections.length === 0 ? (
+            <div style={{ padding: '28px 16px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+              No se añadieron secciones. Usa <strong>+ Añadir secciones</strong> para empezar.
+            </div>
+          ) : (
+            draft.sections.map((sec, idx) => {
+              const meta = getCatalogMeta(sec.kind);
+              const isActive = sec.id === activeSectionId;
+
+              return (
+                <div
+                  key={sec.id}
+                  onClick={() => setActiveSectionId(sec.id)}
+                  style={{
+                    border: `2px solid ${isActive ? '#2563eb' : '#e2e8f0'}`,
+                    borderRadius: '12px',
+                    padding: '10px 12px',
+                    background: '#ffffff',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: '8px',
+                      gap: '8px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '2px 10px',
+                        borderRadius: '999px',
+                        background: meta.badgeBg,
+                        color: meta.badgeText,
+                        border: `1px solid ${meta.badgeBorder}`,
+                        fontSize: '12px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {sec.code} · {sec.label}
+                    </span>
+
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleMoveSection(idx, -1);
+                        }}
+                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === draft.sections.length - 1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleMoveSection(idx, 1);
+                        }}
+                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveSection(sec.id);
+                        }}
+                        style={{ padding: '2px 7px', borderRadius: '6px', border: '1px solid #fecaca', color: '#b91c1c', background: '#fef2f2', cursor: 'pointer' }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  <textarea
+                    ref={(el) => {
+                      textareaRefs.current[sec.id] = el;
+                    }}
+                    value={sec.chordPro}
+                    onFocus={() => setActiveSectionId(sec.id)}
+                    onChange={(e) => handleSectionTextChange(sec.id, e.target.value)}
+                    rows={4}
+                    placeholder="[G]Escribe aquí la letra con [C]acordes..."
+                    style={{
+                      width: '100%',
+                      resize: 'vertical',
+                      border: 'none',
+                      outline: 'none',
+                      fontSize: '14px',
+                      lineHeight: 1.5,
+                      color: '#0f172a',
+                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                    }}
+                  />
+                </div>
+              );
+            })
+          )}
+
+          {/* Barra rápida de acordes */}
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px 10px',
+              borderRadius: '999px',
+              border: '1px solid #e2e8f0',
+              background: '#f8fafc',
+            }}
+          >
+            {QUICK_CHORDS.map((chord) => (
+              <button
+                key={chord}
+                type="button"
+                onClick={() => insertChordAtCursor(`[${chord}]`)}
+                style={{
+                  border: 'none',
+                  background: '#ffffff',
+                  borderRadius: '999px',
+                  padding: '4px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: '#0f172a',
+                  cursor: 'pointer',
+                }}
+              >
+                {chord}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => insertChordAtCursor('[]')}
+              style={{
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                borderRadius: '999px',
+                padding: '4px 10px',
+                fontSize: '12px',
+                fontWeight: 700,
+                color: '#334155',
+                cursor: 'pointer',
+              }}
+            >
+              []
+            </button>
+          </div>
+        </div>
+
+        {/* Columna derecha: Vista previa */}
+        <div
+          style={{
+            border: '1px solid #e2e8f0',
+            borderRadius: '16px',
+            padding: '18px',
+            background: '#ffffff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '12px', color: '#64748b', fontWeight: 700 }}>Vista previa</div>
+            <h3 style={{ margin: '4px 0 2px', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
+              {draft.title || 'Canción sin título'}
+            </h3>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>
+              {[draft.artist, draft.key && `Tono: ${draft.key}`, draft.tempo && `${draft.tempo} BPM`, draft.timeSignature]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          </div>
+
+          {draft.sections.length === 0 ? (
+            <div style={{ color: '#94a3b8', fontSize: '13px' }}>Aún no hay nada que previsualizar.</div>
+          ) : (
+            draft.sections.map((sec) => {
+              const meta = getCatalogMeta(sec.kind);
+              return (
+                <section
+                  key={sec.id}
+                  style={{
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    padding: '12px 14px',
+                    background: '#f8fafc',
+                  }}
+                >
+                  <div style={{ marginBottom: '8px' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        padding: '2px 9px',
+                        borderRadius: '999px',
+                        background: meta.badgeBg,
+                        color: meta.badgeText,
+                        border: `1px solid ${meta.badgeBorder}`,
+                        fontSize: '11px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {sec.code} · {sec.label}
+                    </span>
+                  </div>
+                  {renderChordProLines(sec.chordPro)}
+                </section>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Modal: Añadir nuevas secciones */}
+      {isModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.45)',
+            display: 'grid',
+            placeItems: 'center',
+            padding: '16px',
+            zIndex: 50,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '460px',
+              background: '#ffffff',
+              borderRadius: '18px',
+              padding: '20px',
+              boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h4 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>Añadir nuevas secciones</h4>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                style={{ border: 'none', background: 'transparent', fontSize: '18px', cursor: 'pointer' }}
+              >
+                ×
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar una nueva sección..."
+              style={{
+                padding: '9px 12px',
+                borderRadius: '10px',
+                border: '1px solid #cbd5e1',
+                fontSize: '14px',
+              }}
+            />
+
+            <div style={{ maxHeight: '300px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {filteredCatalog.map((item) => {
+                const checked = selectedKinds.includes(item.kind);
+                return (
+                  <label
+                    key={item.kind}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 10px',
+                      borderRadius: '10px',
+                      border: `1px solid ${checked ? '#93c5fd' : '#e2e8f0'}`,
+                      background: checked ? '#eff6ff' : '#ffffff',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span
+                        style={{
+                          width: '28px',
+                          height: '28px',
+                          borderRadius: '999px',
+                          display: 'grid',
+                          placeItems: 'center',
+                          background: item.badgeBg,
+                          color: item.badgeText,
+                          border: `1px solid ${item.badgeBorder}`,
+                          fontSize: '11px',
+                          fontWeight: 800,
+                        }}
+                      >
+                        {item.code}
+                      </span>
+                      <span style={{ fontWeight: 700, fontSize: '14px', color: '#0f172a' }}>{item.label}</span>
+                    </span>
+
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleKindSelection(item.kind)}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={selectedKinds.length === 0}
+                onClick={handleAddSelectedSections}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  cursor: selectedKinds.length === 0 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Añadir ({selectedKinds.length})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

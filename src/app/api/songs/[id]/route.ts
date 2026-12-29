@@ -4,6 +4,24 @@ import { sql } from '@/db/client';
 import { getSessionUser } from '@/lib/auth';
 import { getGroupMemberRole } from '@/lib/group-auth';
 import { hasGroupPermission } from '@/lib/group-permissions';
+import {
+  migrateLegacyChordProToSections,
+  sectionsToLegacyChordPro,
+} from '@/lib/song-structure-migration';
+import { sanitizeArrangement, sanitizeSections } from '@/lib/song-persistence';
+
+const sectionBlockSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  kind: z.enum(['V', 'C', 'PC', 'P', 'IN', 'I', 'T', 'O', 'F']),
+  code: z.string().trim().min(1).max(16),
+  label: z.string().trim().min(1).max(60),
+  chordPro: z.string(),
+});
+
+const arrangementRefSchema = z.object({
+  sectionId: z.string().trim().min(1).max(80),
+  repeat: z.number().int().min(1).max(99).optional(),
+});
 
 const patchSongSchema = z.object({
   title: z.string().trim().min(1).max(180).optional(),
@@ -11,6 +29,8 @@ const patchSongSchema = z.object({
   original_key: z.string().trim().min(1).max(10).optional(),
   bpm: z.number().int().min(1).max(299).nullable().optional(),
   content_chordpro: z.string().min(1).optional(),
+  sections_json: z.array(sectionBlockSchema).min(1).nullable().optional(),
+  arrangement_json: z.array(arrangementRefSchema).nullable().optional(),
   general_notes: z.string().nullable().optional(),
   sync_global: z.boolean().optional(),
 });
@@ -59,13 +79,42 @@ export async function PATCH(
     }
 
     const d = parsed.data;
+    const currentRow = current as Record<string, unknown>;
     const nextTitle = d.title ?? current.title;
     const nextArtist = d.artist !== undefined ? d.artist : current.artist;
     const nextKey = d.original_key ?? current.original_key;
     const nextBpm = d.bpm !== undefined ? d.bpm : current.bpm;
-    const nextChordPro = d.content_chordpro ?? current.content_chordpro;
     const nextNotes =
       d.general_notes !== undefined ? d.general_notes : current.general_notes;
+
+    const currentSections = sanitizeSections(
+      currentRow.sections_json,
+      current.content_chordpro
+    );
+
+    const nextSections =
+      d.sections_json !== undefined
+        ? d.sections_json
+          ? sanitizeSections(d.sections_json, d.content_chordpro ?? current.content_chordpro)
+          : migrateLegacyChordProToSections(d.content_chordpro ?? current.content_chordpro)
+        : d.content_chordpro !== undefined
+          ? migrateLegacyChordProToSections(d.content_chordpro)
+          : currentSections;
+
+    const nextChordPro =
+      d.content_chordpro ??
+      (d.sections_json !== undefined
+        ? sectionsToLegacyChordPro(nextSections)
+        : current.content_chordpro);
+
+    const rawArrangement =
+      d.arrangement_json !== undefined
+        ? d.arrangement_json
+        : currentRow.arrangement_json;
+    const nextArrangement = sanitizeArrangement(rawArrangement, nextSections) ?? null;
+
+    const nextSectionsJson = JSON.stringify(nextSections);
+    const nextArrangementJson = nextArrangement ? JSON.stringify(nextArrangement) : null;
 
     const [updated] = await sql`
       UPDATE songs
@@ -75,6 +124,8 @@ export async function PATCH(
         original_key = ${nextKey},
         bpm = ${nextBpm},
         content_chordpro = ${nextChordPro},
+        sections_json = ${nextSectionsJson}::jsonb,
+        arrangement_json = ${nextArrangementJson}::jsonb,
         general_notes = ${nextNotes},
         updated_at = NOW()
       WHERE id = ${id}
@@ -108,7 +159,6 @@ export async function PATCH(
         globalSongId = String(updated.id);
         syncReason = 'global_song';
       } else {
-        const currentRow = current as Record<string, unknown>;
         const linkedGlobalId =
           currentRow.source_global_song_id ??
           currentRow.global_song_id ??
@@ -123,6 +173,8 @@ export async function PATCH(
               original_key = ${nextKey},
               bpm = ${nextBpm},
               content_chordpro = ${nextChordPro},
+              sections_json = ${nextSectionsJson}::jsonb,
+              arrangement_json = ${nextArrangementJson}::jsonb,
               general_notes = ${nextNotes}
             WHERE id = ${String(linkedGlobalId)}
             RETURNING id
@@ -157,6 +209,8 @@ export async function PATCH(
                 original_key = ${nextKey},
                 bpm = ${nextBpm},
                 content_chordpro = ${nextChordPro},
+                sections_json = ${nextSectionsJson}::jsonb,
+                arrangement_json = ${nextArrangementJson}::jsonb,
                 general_notes = ${nextNotes}
               WHERE id = ${String(exactMatch.id)}
               RETURNING id
