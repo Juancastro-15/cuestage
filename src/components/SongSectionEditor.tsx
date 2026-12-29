@@ -30,7 +30,75 @@ const TONALIDADES = [
   'Cm', 'C#m', 'Dm', 'D#m', 'Ebm', 'Em', 'Fm', 'F#m', 'Gm', 'G#m', 'Abm', 'Am', 'A#m', 'Bbm', 'Bm',
 ];
 
-const QUICK_CHORDS = ['C', 'F', 'G', 'Am', 'Dm'];
+const CHORD_ROOTS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'];
+
+const CHORD_QUALITIES: Array<{ label: string; suffix: string }> = [
+  { label: 'Mayor', suffix: '' },
+  { label: 'Menor (m)', suffix: 'm' },
+  { label: '7', suffix: '7' },
+  { label: 'maj7', suffix: 'maj7' },
+  { label: 'm7', suffix: 'm7' },
+  { label: 'sus4', suffix: 'sus4' },
+  { label: 'sus2', suffix: 'sus2' },
+  { label: 'add9', suffix: 'add9' },
+  { label: 'dim', suffix: 'dim' },
+];
+
+const CHORD_BASS_OPTIONS: Array<{ label: string; value: string }> = [
+  { label: 'Sin bajo', value: '' },
+  ...CHORD_ROOTS.map((r) => ({ label: `/${r}`, value: r })),
+];
+
+const DIATONIC_MAJOR_CHORDS: Record<string, string[]> = {
+  'C':  ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'C/E'],
+  'C#': ['C#', 'D#m', 'Fm', 'F#', 'G#', 'A#m', 'C#/F'],
+  'Db': ['Db', 'Ebm', 'Fm', 'Gb', 'Ab', 'Bbm', 'Db/F'],
+  'D':  ['D', 'Em', 'F#m', 'G', 'A', 'Bm', 'D/F#'],
+  'Eb': ['Eb', 'Fm', 'Gm', 'Ab', 'Bb', 'Cm', 'Eb/G'],
+  'E':  ['E', 'F#m', 'G#m', 'A', 'B', 'C#m', 'E/G#'],
+  'F':  ['F', 'Gm', 'Am', 'Bb', 'C', 'Dm', 'F/A'],
+  'F#': ['F#', 'G#m', 'A#m', 'B', 'C#', 'D#m', 'F#/A#'],
+  'Gb': ['Gb', 'Abm', 'Bbm', 'Cb', 'Db', 'Ebm', 'Gb/Bb'],
+  'G':  ['G', 'Am', 'Bm', 'C', 'D', 'Em', 'G/B'],
+  'Ab': ['Ab', 'Bbm', 'Cm', 'Db', 'Eb', 'Fm', 'Ab/C'],
+  'A':  ['A', 'Bm', 'C#m', 'D', 'E', 'F#m', 'A/C#'],
+  'Bb': ['Bb', 'Cm', 'Dm', 'Eb', 'F', 'Gm', 'Bb/D'],
+  'B':  ['B', 'C#m', 'D#m', 'E', 'F#', 'G#m', 'B/D#'],
+};
+
+const DIATONIC_MINOR_CHORDS: Record<string, string[]> = {
+  'Am':  ['Am', 'Bdim', 'C', 'Dm', 'Em', 'F', 'G'],
+  'Bbm': ['Bbm', 'Cdim', 'Db', 'Ebm', 'Fm', 'Gb', 'Ab'],
+  'Bm':  ['Bm', 'C#dim', 'D', 'Em', 'F#m', 'G', 'A'],
+  'Cm':  ['Cm', 'Ddim', 'Eb', 'Fm', 'Gm', 'Ab', 'Bb'],
+  'C#m': ['C#m', 'D#dim', 'E', 'F#m', 'G#m', 'A', 'B'],
+  'Dm':  ['Dm', 'Edim', 'F', 'Gm', 'Am', 'Bb', 'C'],
+  'Ebm': ['Ebm', 'Fdim', 'Gb', 'Abm', 'Bbm', 'Cb', 'Db'],
+  'Em':  ['Em', 'F#dim', 'G', 'Am', 'Bm', 'C', 'D'],
+  'Fm':  ['Fm', 'Gdim', 'Ab', 'Bbm', 'Cm', 'Db', 'Eb'],
+  'F#m': ['F#m', 'G#dim', 'A', 'Bm', 'C#m', 'D', 'E'],
+  'Gm':  ['Gm', 'Adim', 'Bb', 'Cm', 'Dm', 'Eb', 'F'],
+  'G#m': ['G#m', 'A#dim', 'B', 'C#m', 'D#m', 'E', 'F#'],
+  'Abm': ['Abm', 'Bbdim', 'Cb', 'Dbm', 'Ebm', 'Fb', 'Gb'],
+};
+
+function getQuickChordsForKey(key?: string): string[] {
+  const clean = (key ?? '').trim();
+  if (!clean) return ['C', 'F', 'G', 'Am', 'Dm', 'Em'];
+  if (DIATONIC_MINOR_CHORDS[clean]) return DIATONIC_MINOR_CHORDS[clean];
+  if (DIATONIC_MAJOR_CHORDS[clean]) return DIATONIC_MAJOR_CHORDS[clean];
+
+  const root = clean.replace(/m(aj)?7?.*$/i, '');
+  if (clean.endsWith('m') && !clean.endsWith('maj7') && DIATONIC_MINOR_CHORDS[`${root}m`]) {
+    return DIATONIC_MINOR_CHORDS[`${root}m`];
+  }
+  return DIATONIC_MAJOR_CHORDS[root] ?? ['C', 'F', 'G', 'Am', 'Dm', 'Em'];
+}
+
+function normalizeRootForPicker(key?: string): string {
+  const clean = (key ?? '').replace(/m(aj)?7?.*$/i, '').trim();
+  return CHORD_ROOTS.includes(clean) ? clean : 'C';
+}
 
 function getCatalogMeta(kind: SectionKind): SectionCatalogItem {
   return SECTION_CATALOG.find((item) => item.kind === kind) ?? SECTION_CATALOG[0];
@@ -126,11 +194,21 @@ export function SongSectionEditor({
   const [selectedKinds, setSelectedKinds] = useState<SectionKind[]>(['V']);
   const [dirty, setDirty] = useState(false);
 
+  // Selector completo de acordes para el editor por secciones
+  const [chordRoot, setChordRoot] = useState<string>(() => normalizeRootForPicker(song.key));
+  const [chordQuality, setChordQuality] = useState<string>('');
+  const [chordBass, setChordBass] = useState<string>('');
+  const [undoBySection, setUndoBySection] = useState<Record<string, string[]>>({});
+
   const textareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   useEffect(() => {
     setDraft(song);
     setActiveSectionId(song.sections[0]?.id ?? '');
+    setChordRoot(normalizeRootForPicker(song.key));
+    setChordQuality('');
+    setChordBass('');
+    setUndoBySection({});
     setDirty(false);
   }, [song.id]);
 
@@ -143,6 +221,11 @@ export function SongSectionEditor({
         item.code.toLowerCase().includes(q)
     );
   }, [searchQuery]);
+
+  const currentKey = draft.key ?? '';
+  const quickChords = useMemo(() => getQuickChordsForKey(currentKey), [currentKey]);
+  const builtChordLabel = `${chordRoot}${chordQuality}${chordBass ? `/${chordBass}` : ''}`;
+  const activeSectionUndoCount = (undoBySection[activeSectionId] ?? []).length;
 
   function updateDraft(updater: (prev: CueStageSong) => CueStageSong) {
     setDraft((prev) => {
@@ -200,13 +283,35 @@ export function SongSectionEditor({
     setSearchQuery('');
   }
 
-  function handleSectionTextChange(sectionId: string, value: string) {
+  function handleSectionTextChange(sectionId: string, value: string, recordUndo = false) {
+    if (recordUndo) {
+      const current = draft.sections.find((s) => s.id === sectionId)?.chordPro ?? '';
+      setUndoBySection((prev) => ({
+        ...prev,
+        [sectionId]: [...(prev[sectionId] ?? []).slice(-15), current],
+      }));
+    }
+
     updateDraft((prev) => ({
       ...prev,
       sections: prev.sections.map((sec) =>
         sec.id === sectionId ? { ...sec, chordPro: value } : sec
       ),
     }));
+  }
+
+  function handleUndoActiveSection() {
+    const targetId = activeSectionId || draft.sections[0]?.id;
+    if (!targetId) return;
+    const stack = undoBySection[targetId] ?? [];
+    if (stack.length === 0) return;
+
+    const previous = stack[stack.length - 1];
+    setUndoBySection((prev) => ({
+      ...prev,
+      [targetId]: stack.slice(0, -1),
+    }));
+    handleSectionTextChange(targetId, previous, false);
   }
 
   function handleMoveSection(index: number, direction: -1 | 1) {
@@ -243,7 +348,7 @@ export function SongSectionEditor({
     const nextText =
       currentSec.chordPro.slice(0, start) + chordToken + currentSec.chordPro.slice(end);
 
-    handleSectionTextChange(targetId, nextText);
+    handleSectionTextChange(targetId, nextText, true);
 
     requestAnimationFrame(() => {
       const el = textareaRefs.current[targetId];
@@ -253,8 +358,6 @@ export function SongSectionEditor({
       el.setSelectionRange(caret, caret);
     });
   }
-
-  const currentKey = draft.key ?? '';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -342,7 +445,11 @@ export function SongSectionEditor({
           Tonalidad
           <select
             value={currentKey}
-            onChange={(e) => updateDraft((prev) => ({ ...prev, key: e.target.value }))}
+            onChange={(e) => {
+              const nextKey = e.target.value;
+              updateDraft((prev) => ({ ...prev, key: nextKey }));
+              if (nextKey) setChordRoot(normalizeRootForPicker(nextKey));
+            }}
             style={{
               display: 'block',
               width: '100%',
@@ -572,7 +679,7 @@ export function SongSectionEditor({
                     }}
                     value={sec.chordPro}
                     onFocus={() => setActiveSectionId(sec.id)}
-                    onChange={(e) => handleSectionTextChange(sec.id, e.target.value)}
+                    onChange={(e) => handleSectionTextChange(sec.id, e.target.value, false)}
                     rows={4}
                     placeholder="[G]Escribe aquí la letra con [C]acordes..."
                     style={{
@@ -591,54 +698,170 @@ export function SongSectionEditor({
             })
           )}
 
-          {/* Barra rápida de acordes */}
+          {/* Barra completa de acordes */}
           <div
             style={{
               display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 10px',
-              borderRadius: '999px',
+              flexDirection: 'column',
+              gap: '8px',
+              padding: '10px 12px',
+              borderRadius: '14px',
               border: '1px solid #e2e8f0',
               background: '#f8fafc',
             }}
           >
-            {QUICK_CHORDS.map((chord) => (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>Acorde</span>
+
+              <select
+                aria-label="Raíz del acorde"
+                value={chordRoot}
+                onChange={(e) => setChordRoot(e.target.value)}
+                style={{
+                  padding: '5px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                {CHORD_ROOTS.map((root) => (
+                  <option key={root} value={root}>
+                    {root}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Calidad del acorde"
+                value={chordQuality}
+                onChange={(e) => setChordQuality(e.target.value)}
+                style={{
+                  padding: '5px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                {CHORD_QUALITIES.map((q) => (
+                  <option key={q.label} value={q.suffix}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Bajo del acorde"
+                value={chordBass}
+                onChange={(e) => setChordBass(e.target.value)}
+                style={{
+                  padding: '5px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                }}
+              >
+                {CHORD_BASS_OPTIONS.map((b) => (
+                  <option key={b.label} value={b.value}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+
               <button
-                key={chord}
                 type="button"
-                onClick={() => insertChordAtCursor(`[${chord}]`)}
+                disabled={draft.sections.length === 0}
+                onClick={() => insertChordAtCursor(`[${builtChordLabel}]`)}
                 style={{
                   border: 'none',
+                  background: '#4f46e5',
+                  color: '#ffffff',
+                  borderRadius: '8px',
+                  padding: '5px 11px',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  cursor: draft.sections.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: draft.sections.length === 0 ? 0.5 : 1,
+                }}
+              >
+                + [{builtChordLabel}]
+              </button>
+
+              <button
+                type="button"
+                disabled={activeSectionUndoCount === 0}
+                onClick={handleUndoActiveSection}
+                style={{
+                  marginLeft: 'auto',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#334155',
+                  borderRadius: '8px',
+                  padding: '5px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: activeSectionUndoCount === 0 ? 'not-allowed' : 'pointer',
+                  opacity: activeSectionUndoCount === 0 ? 0.5 : 1,
+                }}
+              >
+                Deshacer
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>
+                {currentKey ? `${currentKey}:` : 'Sugeridos:'}
+              </span>
+
+              {quickChords.map((chord) => (
+                <button
+                  key={chord}
+                  type="button"
+                  disabled={draft.sections.length === 0}
+                  onClick={() => insertChordAtCursor(`[${chord}]`)}
+                  style={{
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    borderRadius: '999px',
+                    padding: '4px 10px',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    cursor: draft.sections.length === 0 ? 'not-allowed' : 'pointer',
+                    opacity: draft.sections.length === 0 ? 0.5 : 1,
+                  }}
+                >
+                  [{chord}]
+                </button>
+              ))}
+
+              <button
+                type="button"
+                disabled={draft.sections.length === 0}
+                onClick={() => insertChordAtCursor('[]')}
+                style={{
+                  border: '1px solid #cbd5e1',
                   background: '#ffffff',
                   borderRadius: '999px',
                   padding: '4px 10px',
                   fontSize: '12px',
                   fontWeight: 700,
-                  color: '#0f172a',
-                  cursor: 'pointer',
+                  color: '#334155',
+                  cursor: draft.sections.length === 0 ? 'not-allowed' : 'pointer',
+                  opacity: draft.sections.length === 0 ? 0.5 : 1,
                 }}
               >
-                {chord}
+                []
               </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => insertChordAtCursor('[]')}
-              style={{
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                borderRadius: '999px',
-                padding: '4px 10px',
-                fontSize: '12px',
-                fontWeight: 700,
-                color: '#334155',
-                cursor: 'pointer',
-              }}
-            >
-              []
-            </button>
+            </div>
           </div>
         </div>
 
