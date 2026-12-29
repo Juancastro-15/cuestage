@@ -5213,16 +5213,16 @@ export default function CueStageHomePage() {
             style={{
               ...palette.cardStyle,
               width: '100%',
-              maxWidth: '760px',
+              maxWidth: '880px',
               maxHeight: '90vh',
               overflowY: 'auto',
               padding: '22px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '12px',
+              gap: '14px',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
                   Ver / Pegar ChordPro (texto plano)
@@ -5246,13 +5246,15 @@ export default function CueStageHomePage() {
               </button>
             </div>
 
-            <ChordEditorToolbar
-              textareaRef={chordTextareaRef}
-              value={newChordPro}
-              onChange={setNewChordPro}
-              originalKey={newOriginalKey}
-              theme={resolvedTheme}
-            />
+            <div style={{ flexShrink: 0 }}>
+              <ChordEditorToolbar
+                textareaRef={chordTextareaRef}
+                value={newChordPro}
+                onChange={setNewChordPro}
+                originalKey={newOriginalKey}
+                theme={resolvedTheme}
+              />
+            </div>
 
             <textarea
               ref={chordTextareaRef}
@@ -5260,10 +5262,26 @@ export default function CueStageHomePage() {
               onChange={(e) => setNewChordPro(e.target.value)}
               rows={10}
               className="mono"
-              style={{ ...palette.inputStyle, fontSize: '13px', lineHeight: 1.5 }}
+              style={{
+                ...palette.inputStyle,
+                flexShrink: 0,
+                minHeight: '220px',
+                resize: 'vertical',
+                fontSize: '13px',
+                lineHeight: 1.55,
+              }}
             />
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div
+              style={{
+                flexShrink: 0,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+              }}
+            >
               <button
                 type="button"
                 onClick={() => setShowSongPreview((v) => !v)}
@@ -5333,6 +5351,10 @@ export default function CueStageHomePage() {
             {showSongPreview && (
               <div
                 style={{
+                  flexShrink: 0,
+                  maxHeight: '320px',
+                  overflowY: 'auto',
+                  overflowX: 'auto',
                   padding: '14px 16px',
                   borderRadius: '12px',
                   backgroundColor: palette.subtleSurface,
@@ -5342,7 +5364,7 @@ export default function CueStageHomePage() {
                 <ChordProRenderer
                   chordpro={newChordPro}
                   theme={resolvedTheme}
-                  fontSizePx={19}
+                  fontSizePx={16}
                   chordColor={activeChordColor}
                 />
               </div>
