@@ -8,6 +8,7 @@ export interface EventParticipantSlot {
   section: string; // Ej. "Vocalistas", "Banda"
   label: string;   // Ej. "All", "Voz principal", "Guitarra"
   userId: string | null;
+  userIds?: string[];
 }
 
 export interface EventDraftPayload {

@@ -811,12 +811,14 @@ export default function CueStageHomePage() {
       if (!data?.meta) return null;
       const rawSlots = Array.isArray(data.meta.slots) ? data.meta.slots : [];
       const normalizedSlots: EventParticipantSlot[] = rawSlots.map(
-        (s: EventParticipantSlot & { user_id?: string | null }, i: number) => ({
-          id: s.id ?? `slot-${i}`,
-          section: s.section ?? 'Participante',
-          userId: s.userId ?? s.user_id ?? null,
-        })
-      );
+  (s: EventParticipantSlot & { user_id?: string | null }, i: number) => ({
+    id: s.id ?? `slot-${i}`,
+    label: s.label ?? s.section ?? 'Participante',
+    section: s.section ?? 'Participante',
+    userId: s.userId ?? s.user_id ?? null,
+    userIds: Array.isArray(s.userIds) ? s.userIds : undefined,
+  })
+);
       return {
         ...DEFAULT_EVENT_META,
         time: data.meta.time ?? '08:00',
@@ -849,18 +851,41 @@ export default function CueStageHomePage() {
     void persistEventMeta(activeEvent.id, nextMeta);
   }
 
-  function handleAssignParticipantSlot(slotId: string, userId: string | null) {
+function handleAssignParticipantSlot(slotId: string, userId: string | null) {
     if (!activeEvent) return;
     const baseSlots =
       activeEventMeta.slots && activeEventMeta.slots.length > 0
         ? activeEventMeta.slots
         : participantSlots;
     const nextSlots = baseSlots.map((slot) =>
-      slot.id === slotId ? { ...slot, userId: userId || null } : slot
+      slot.id === slotId
+        ? { ...slot, userId: userId || null, userIds: userId ? [userId] : undefined }
+        : slot
     );
     updateActiveEventMeta({ slots: nextSlots });
     setAssigningSlotId(null);
     setStatusMessage('Participante actualizado en el evento');
+  }
+
+  function handleAssignAllToSlot(slotId: string) {
+    if (!activeEvent || !canManageEvents) return;
+    const allIds = members.map((m) => m.user_id);
+    if (allIds.length === 0) return;
+
+    const baseSlots =
+      activeEventMeta.slots && activeEventMeta.slots.length > 0
+        ? activeEventMeta.slots
+        : participantSlots;
+
+    const nextSlots = baseSlots.map((slot) =>
+      slot.id === slotId
+        ? { ...slot, userId: allIds[0] ?? null, userIds: allIds }
+        : slot
+    );
+
+    updateActiveEventMeta({ slots: nextSlots });
+    setAssigningSlotId(null);
+    setStatusMessage(`Todos los miembros (${allIds.length}) asignados al rol`);
   }
 
   const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
@@ -4306,10 +4331,17 @@ export default function CueStageHomePage() {
 
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
                               {participantSlots.map((slot) => {
-                                const assigned = slot.userId
-                                  ? members.find((m) => m.user_id === slot.userId) ?? null
-                                  : null;
-                                const isAssigning = assigningSlotId === slot.id;
+  const assigned = slot.userId
+    ? members.find((m) => m.user_id === slot.userId) ?? null
+    : null;
+  const isAssigning = assigningSlotId === slot.id;
+  const assignedCount = slot.userIds?.length ?? 0;
+  const assignedLabel =
+    assignedCount > 1
+      ? `Todos (${assignedCount})`
+      : assigned
+        ? assigned.name
+        : 'Nadie aún';
 
                                 return (
                                   <div
@@ -4327,42 +4359,61 @@ export default function CueStageHomePage() {
                                     <div>
                                       <div style={{ fontSize: '14px', fontWeight: 800 }}>{slot.section}</div>
                                       <div style={{ fontSize: '12px', color: palette.textSecondary }}>
-                                        {assigned ? assigned.name : 'Nadie aún'}
+                                        {assignedLabel}
                                       </div>
                                     </div>
 
                                     {isAssigning && canManageEvents ? (
-                                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                        <select
-                                          value={slot.userId ?? ''}
-                                          onChange={(e) => handleAssignParticipantSlot(slot.id, e.target.value || null)}
-                                          style={{ ...palette.inputStyle, padding: '7px 9px', fontSize: '12px' }}
-                                        >
-                                          <option value="">Sin asignar</option>
-                                          {members.map((m) => (
-                                            <option key={m.user_id} value={m.user_id}>
-                                              {m.name}
-                                            </option>
-                                          ))}
-                                        </select>
-                                        <button
-                                          type="button"
-                                          onClick={() => setAssigningSlotId(null)}
-                                          style={{
-                                            alignSelf: 'flex-start',
-                                            background: 'transparent',
-                                            border: 'none',
-                                            color: palette.textSecondary,
-                                            fontSize: '11px',
-                                            fontWeight: 700,
-                                            cursor: 'pointer',
-                                            padding: 0,
-                                          }}
-                                        >
-                                          Cancelar
-                                        </button>
-                                      </div>
-                                    ) : (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+    <select
+      value={slot.userId ?? ''}
+      onChange={(e) => handleAssignParticipantSlot(slot.id, e.target.value || null)}
+      style={{ ...palette.inputStyle, padding: '7px 9px', fontSize: '12px' }}
+    >
+      <option value="">Sin asignar</option>
+      {members.map((m) => (
+        <option key={m.user_id} value={m.user_id}>
+          {m.name}
+        </option>
+      ))}
+    </select>
+
+    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+      {members.length > 0 && (
+        <button
+          type="button"
+          onClick={() => handleAssignAllToSlot(slot.id)}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            color: palette.primaryCtaBg,
+            fontSize: '11px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            padding: 0,
+          }}
+        >
+          Asignar a todos ({members.length})
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => setAssigningSlotId(null)}
+        style={{
+          background: 'transparent',
+          border: 'none',
+          color: palette.textSecondary,
+          fontSize: '11px',
+          fontWeight: 700,
+          cursor: 'pointer',
+          padding: 0,
+        }}
+      >
+        Cancelar
+      </button>
+    </div>
+  </div>
+) : (
                                       canManageEvents && (
                                         <button
                                           type="button"
