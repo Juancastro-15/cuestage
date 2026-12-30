@@ -405,7 +405,7 @@ export default function CueStageHomePage() {
   const [editItemBpm, setEditItemBpm] = useState<string>('');
   const [editItemCues, setEditItemCues] = useState<string>('');
 
-  // Metadata local por evento
+  // Metadata por evento (caché local + sincronizada con /api/setlists/[id]/meta)
   const [eventMetaMap, setEventMetaMap] = useState<Record<string, EventMeta>>({});
   const [newReminderText, setNewReminderText] = useState('');
   const [newRehearsalText, setNewRehearsalText] = useState('');
@@ -737,16 +737,73 @@ export default function CueStageHomePage() {
     ? { ...DEFAULT_EVENT_META, ...(eventMetaMap[activeEvent.id] ?? {}) }
     : DEFAULT_EVENT_META;
 
+  async function persistEventMeta(setlistId: string, meta: EventMeta) {
+    if (!setlistId) return;
+    try {
+      await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          time: meta.time,
+          location: meta.location,
+          status: meta.status,
+          reminders: meta.reminders,
+          rehearsals: meta.rehearsals,
+          slots: meta.slots ?? [],
+          coverUrl: meta.coverUrl ?? null,
+          isDraft: Boolean(meta.isDraft),
+        }),
+      });
+    } catch {
+      // Mantener caché local si falla la red
+    }
+  }
+
+  async function fetchEventMeta(setlistId: string): Promise<EventMeta | null> {
+    if (!setlistId) return null;
+    try {
+      const res = await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.meta) return null;
+      const rawSlots = Array.isArray(data.meta.slots) ? data.meta.slots : [];
+      const normalizedSlots: EventParticipantSlot[] = rawSlots.map(
+        (s: EventParticipantSlot & { user_id?: string | null }, i: number) => ({
+          id: s.id ?? `slot-${i}`,
+          section: s.section ?? 'Participante',
+          userId: s.userId ?? s.user_id ?? null,
+        })
+      );
+      return {
+        ...DEFAULT_EVENT_META,
+        time: data.meta.time ?? '08:00',
+        location: data.meta.location ?? 'Iglesia',
+        status: (data.meta.status as EventStatus) ?? 'programado',
+        reminders: Array.isArray(data.meta.reminders) ? data.meta.reminders : [],
+        rehearsals: Array.isArray(data.meta.rehearsals) ? data.meta.rehearsals : [],
+        slots: normalizedSlots,
+        coverUrl: data.meta.coverUrl ?? null,
+        isDraft: Boolean(data.meta.isDraft),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   function updateActiveEventMeta(patch: Partial<EventMeta>) {
     if (!activeEvent) return;
+    const nextMeta: EventMeta = {
+      ...DEFAULT_EVENT_META,
+      ...(eventMetaMap[activeEvent.id] ?? {}),
+      ...patch,
+    };
     setEventMetaMap((prev) => ({
       ...prev,
-      [activeEvent.id]: {
-        ...DEFAULT_EVENT_META,
-        ...(prev[activeEvent.id] ?? {}),
-        ...patch,
-      },
+      [activeEvent.id]: nextMeta,
     }));
+    void persistEventMeta(activeEvent.id, nextMeta);
   }
 
   const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
@@ -1253,7 +1310,16 @@ export default function CueStageHomePage() {
       setEditingEvent(false);
       setEditingItemId(null);
     }
-    const res = await fetch(`/api/setlists/${id}`, { cache: 'no-store' });
+    const [res, remoteMeta] = await Promise.all([
+      fetch(`/api/setlists/${id}`, { cache: 'no-store' }),
+      fetchEventMeta(id),
+    ]);
+    if (remoteMeta) {
+      setEventMetaMap((prev) => ({
+        ...prev,
+        [id]: remoteMeta,
+      }));
+    }
     if (res.ok) {
       const data = await res.json();
       const nextItems: SetlistItemView[] = data.items ?? [];
@@ -1266,14 +1332,22 @@ export default function CueStageHomePage() {
 
   syncRef.current = async () => {
     if (!selectedGroupId) return;
+    const activeId = selectedSetlistIdRef.current || selectedSetlistId;
     await Promise.all([
       loadGroupContent(
         selectedGroupId,
-        selectedSetlistId || undefined,
-        selectedSetlistId || undefined
+        activeId || undefined,
+        activeId || undefined
       ),
       loadGroupMembers(selectedGroupId),
       loadAvailabilityBlocks(selectedGroupId),
+      activeId
+        ? fetchEventMeta(activeId).then((remoteMeta) => {
+            if (remoteMeta) {
+              setEventMetaMap((prev) => ({ ...prev, [activeId]: remoteMeta }));
+            }
+          })
+        : Promise.resolve(),
     ]);
   };
 
@@ -1588,19 +1662,18 @@ export default function CueStageHomePage() {
     const created = await res.json();
     const createdId = created.setlist.id as string;
 
-    setEventMetaMap((prev) => ({
-      ...prev,
-      [createdId]: {
-        time: payload.time || '08:00',
-        location: payload.location || 'Iglesia',
-        status: 'programado',
-        reminders: payload.reminders,
-        rehearsals: payload.rehearsals,
-        isDraft,
-        coverUrl: payload.coverUrl,
-        slots: payload.slots,
-      },
-    }));
+    const createdMeta: EventMeta = {
+      time: payload.time || '08:00',
+      location: payload.location || 'Iglesia',
+      status: 'programado',
+      reminders: payload.reminders,
+      rehearsals: payload.rehearsals,
+      isDraft,
+      coverUrl: payload.coverUrl,
+      slots: payload.slots,
+    };
+    setEventMetaMap((prev) => ({ ...prev, [createdId]: createdMeta }));
+    void persistEventMeta(createdId, createdMeta);
 
     if (!isDraft) {
       const assignedIds = payload.slots
@@ -1645,19 +1718,18 @@ export default function CueStageHomePage() {
     if (res.ok) {
       const created = await res.json();
       const createdId = created.setlist.id as string;
-      setEventMetaMap((prev) => ({
-        ...prev,
-        [createdId]: {
-          time: newEventTime || '08:00',
-          location: newEventLocation.trim() || 'Iglesia',
-          status: 'programado',
-          reminders: [],
-          rehearsals: [],
-          isDraft: false,
-          coverUrl: null,
-          slots: [],
-        },
-      }));
+      const quickMeta: EventMeta = {
+        time: newEventTime || '08:00',
+        location: newEventLocation.trim() || 'Iglesia',
+        status: 'programado',
+        reminders: [],
+        rehearsals: [],
+        isDraft: false,
+        coverUrl: null,
+        slots: [],
+      };
+      setEventMetaMap((prev) => ({ ...prev, [createdId]: quickMeta }));
+      void persistEventMeta(createdId, quickMeta);
       setNewSetlistName('');
       setNewSetlistDate('');
       setEventSubView('overview');
@@ -1694,10 +1766,14 @@ export default function CueStageHomePage() {
       return;
     }
 
-    updateActiveEventMeta({
+    const updatedMeta: EventMeta = {
+      ...DEFAULT_EVENT_META,
+      ...(eventMetaMap[activeEvent.id] ?? {}),
       time: editEventTime || '08:00',
       location: editEventLocation.trim() || 'Iglesia',
-    });
+    };
+    setEventMetaMap((prev) => ({ ...prev, [activeEvent.id]: updatedMeta }));
+    void persistEventMeta(activeEvent.id, updatedMeta);
     setEditingEvent(false);
     setStatusMessage('Evento actualizado');
     await loadGroupContent(selectedGroupId, activeEvent.id, selectedSetlistId || undefined);
@@ -1724,14 +1800,13 @@ export default function CueStageHomePage() {
     const newId = created.setlist.id as string;
 
     const sourceMeta = { ...DEFAULT_EVENT_META, ...(eventMetaMap[ev.id] ?? {}) };
-    setEventMetaMap((prev) => ({
-      ...prev,
-      [newId]: {
-        ...sourceMeta,
-        status: 'programado',
-        isDraft: false,
-      },
-    }));
+    const clonedMeta: EventMeta = {
+      ...sourceMeta,
+      status: 'programado',
+      isDraft: false,
+    };
+    setEventMetaMap((prev) => ({ ...prev, [newId]: clonedMeta }));
+    void persistEventMeta(newId, clonedMeta);
 
     for (const it of detail.items ?? []) {
       await fetch(`/api/setlists/${newId}`, {
