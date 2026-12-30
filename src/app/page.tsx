@@ -126,6 +126,7 @@ interface EventMeta {
   isDraft?: boolean;
   coverUrl?: string | null;
   slots?: EventParticipantSlot[];
+  _updatedAt?: number;
 }
 
 interface SessionUser {
@@ -249,6 +250,8 @@ const DEFAULT_EVENT_META: EventMeta = {
   coverUrl: null,
   slots: [],
 };
+
+const DEFAULT_PARTICIPANT_ROLES = ['Vocalistas', 'Banda'] as const;
 
 function getThemePalette(theme: ResolvedTheme) {
   const isDark = theme === 'dark';
@@ -399,6 +402,10 @@ export default function CueStageHomePage() {
   const [editEventTime, setEditEventTime] = useState<string>('08:00');
   const [editEventLocation, setEditEventLocation] = useState<string>('Iglesia');
 
+  // Asignación rápida de participantes por rol en el evento
+  const [assigningSlotId, setAssigningSlotId] = useState<string | null>(null);
+  const [showAddSongQuickBar, setShowAddSongQuickBar] = useState<boolean>(false);
+
   // Edición de ítem del setlist
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemKey, setEditItemKey] = useState<string>('');
@@ -446,6 +453,7 @@ export default function CueStageHomePage() {
   const [showNewSongForm, setShowNewSongForm] = useState(false);
   const [showSongPreview, setShowSongPreview] = useState(settings.showSongPreviewByDefault);
   const chordTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const addSongSelectRef = useRef<HTMLSelectElement | null>(null);
   const syncRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -737,49 +745,59 @@ export default function CueStageHomePage() {
     ? { ...DEFAULT_EVENT_META, ...(eventMetaMap[activeEvent.id] ?? {}) }
     : DEFAULT_EVENT_META;
 
+  const participantSlots = useMemo<EventParticipantSlot[]>(() => {
+    const current = activeEventMeta.slots ?? [];
+    if (current.length > 0) return current;
+    return DEFAULT_PARTICIPANT_ROLES.map((section, idx) => ({
+      id: `slot-${section.toLowerCase()}-${idx}`,
+      section,
+      userId: null,
+    }));
+  }, [activeEventMeta.slots]);
+
   type PersistEventMetaResult =
-  | { ok: true; status: number }
-  | { ok: false; status?: number; error: string; networkError?: boolean };
+    | { ok: true; status: number }
+    | { ok: false; status?: number; error: string; networkError?: boolean };
 
-async function persistEventMeta(
-  setlistId: string,
-  meta: EventMeta
-): Promise<PersistEventMetaResult> {
-  if (!setlistId) {
-    return { ok: false, error: 'Falta el identificador del evento' };
-  }
-
-  try {
-    const res = await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        time: meta.time,
-        location: meta.location,
-        status: meta.status,
-        reminders: meta.reminders,
-        rehearsals: meta.rehearsals,
-        slots: meta.slots ?? [],
-        coverUrl: meta.coverUrl ?? null,
-        isDraft: Boolean(meta.isDraft),
-      }),
-    });
-
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      const error =
-        typeof data?.error === 'string' && data.error.trim()
-          ? data.error
-          : `Error HTTP ${res.status}`;
-      console.warn('No se pudo persistir metadata del evento:', res.status, error);
-      return { ok: false, status: res.status, error };
+  async function persistEventMeta(
+    setlistId: string,
+    meta: EventMeta
+  ): Promise<PersistEventMetaResult> {
+    if (!setlistId) {
+      return { ok: false, error: 'Falta el identificador del evento' };
     }
 
-    return { ok: true, status: res.status };
-  } catch {
-    return { ok: false, error: 'Sin conexión; se mantiene caché local', networkError: true };
+    try {
+      const res = await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          time: meta.time,
+          location: meta.location,
+          status: meta.status,
+          reminders: meta.reminders,
+          rehearsals: meta.rehearsals,
+          slots: meta.slots ?? [],
+          coverUrl: meta.coverUrl ?? null,
+          isDraft: Boolean(meta.isDraft),
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        const error =
+          typeof data?.error === 'string' && data.error.trim()
+            ? data.error
+            : `Error HTTP ${res.status}`;
+        console.warn('No se pudo persistir metadata del evento:', res.status, error);
+        return { ok: false, status: res.status, error };
+      }
+
+      return { ok: true, status: res.status };
+    } catch {
+      return { ok: false, error: 'Sin conexión; se mantiene caché local', networkError: true };
+    }
   }
-}
 
   async function fetchEventMeta(setlistId: string): Promise<EventMeta | null> {
     if (!setlistId) return null;
@@ -808,6 +826,7 @@ async function persistEventMeta(
         slots: normalizedSlots,
         coverUrl: data.meta.coverUrl ?? null,
         isDraft: Boolean(data.meta.isDraft),
+        _updatedAt: Date.now(),
       };
     } catch {
       return null;
@@ -820,12 +839,27 @@ async function persistEventMeta(
       ...DEFAULT_EVENT_META,
       ...(eventMetaMap[activeEvent.id] ?? {}),
       ...patch,
+      _updatedAt: Date.now(),
     };
     setEventMetaMap((prev) => ({
       ...prev,
       [activeEvent.id]: nextMeta,
     }));
     void persistEventMeta(activeEvent.id, nextMeta);
+  }
+
+  function handleAssignParticipantSlot(slotId: string, userId: string | null) {
+    if (!activeEvent) return;
+    const baseSlots =
+      activeEventMeta.slots && activeEventMeta.slots.length > 0
+        ? activeEventMeta.slots
+        : participantSlots;
+    const nextSlots = baseSlots.map((slot) =>
+      slot.id === slotId ? { ...slot, userId: userId || null } : slot
+    );
+    updateActiveEventMeta({ slots: nextSlots });
+    setAssigningSlotId(null);
+    setStatusMessage('Participante actualizado en el evento');
   }
 
   const effectiveRole: GroupRole = normalizeGroupRole(activeGroup?.my_role ?? user?.role ?? 'miembro');
@@ -1308,6 +1342,8 @@ async function persistEventMeta(
     setEventBuilderOpen(false);
     setPdfModalOpen(false);
     setRawChordProModalOpen(false);
+    setAssigningSlotId(null);
+    setShowAddSongQuickBar(false);
     setSelectedGroupId(groupId);
     setSelectedIndex(0);
     setLiveKeyOverride(null);
@@ -1326,11 +1362,13 @@ async function persistEventMeta(
 
   async function loadSetlistDetail(id: string, preserveIndex = false) {
     setSelectedSetlistId(id);
+    setAssigningSlotId(null);
     if (!preserveIndex) {
       setLiveKeyOverride(null);
       setLastSyncedAt(0);
       setEditingEvent(false);
       setEditingItemId(null);
+      setShowAddSongQuickBar(false);
     }
     const [res, remoteMeta] = await Promise.all([
       fetch(`/api/setlists/${id}`, { cache: 'no-store' }),
@@ -1374,7 +1412,7 @@ async function persistEventMeta(
             if (currentId !== activeId) return;
             setEventMetaMap((prev) => {
               const existing = prev[activeId];
-              if (existing && (existing as { _updatedAt?: number })._updatedAt && (existing as { _updatedAt?: number })._updatedAt! > requestedAt) {
+              if (existing?._updatedAt && existing._updatedAt > requestedAt) {
                 return prev;
               }
               return { ...prev, [activeId]: remoteMeta };
@@ -1494,6 +1532,8 @@ async function persistEventMeta(
     setBlockModalOpen(false);
     setInviteModalOpen(false);
     setRolesModalOpen(false);
+    setAssigningSlotId(null);
+    setShowAddSongQuickBar(false);
     setMemberSearch('');
     setGroups([]);
     setSelectedGroupId('');
@@ -1704,6 +1744,7 @@ async function persistEventMeta(
       isDraft,
       coverUrl: payload.coverUrl,
       slots: payload.slots,
+      _updatedAt: Date.now(),
     };
     setEventMetaMap((prev) => ({ ...prev, [createdId]: createdMeta }));
     void persistEventMeta(createdId, createdMeta);
@@ -1760,6 +1801,7 @@ async function persistEventMeta(
         isDraft: false,
         coverUrl: null,
         slots: [],
+        _updatedAt: Date.now(),
       };
       setEventMetaMap((prev) => ({ ...prev, [createdId]: quickMeta }));
       void persistEventMeta(createdId, quickMeta);
@@ -1804,6 +1846,7 @@ async function persistEventMeta(
       ...(eventMetaMap[activeEvent.id] ?? {}),
       time: editEventTime || '08:00',
       location: editEventLocation.trim() || 'Iglesia',
+      _updatedAt: Date.now(),
     };
     setEventMetaMap((prev) => ({ ...prev, [activeEvent.id]: updatedMeta }));
     void persistEventMeta(activeEvent.id, updatedMeta);
@@ -1837,6 +1880,7 @@ async function persistEventMeta(
       ...sourceMeta,
       status: 'programado',
       isDraft: false,
+      _updatedAt: Date.now(),
     };
     setEventMetaMap((prev) => ({ ...prev, [newId]: clonedMeta }));
     void persistEventMeta(newId, clonedMeta);
@@ -1904,9 +1948,47 @@ async function persistEventMeta(
     setTargetKeyInput('');
     setBpmOverrideInput('');
     setCuesInput('');
+    setShowAddSongQuickBar(false);
     setStatusMessage('Canción agregada al setlist del evento');
     await Promise.all([
-      loadSetlistDetail(selectedSetlistId),
+      loadSetlistDetail(selectedSetlistId, true),
+      loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
+    ]);
+  }
+
+  async function handleAddMomentToSetlist() {
+    if (!selectedSetlistId || !canManageEvents) return;
+    const momentSong =
+      songs.find((s) => /momento|bienvenida|oraci[oó]n|ofrenda/i.test(s.title)) ?? songs[0];
+
+    if (!momentSong) {
+      resetSongForm();
+      setNewTitle('Momento / Bienvenida');
+      setShowNewSongForm(true);
+      setSongsSubTab('repertorio');
+      setActiveNav('canciones');
+      setStatusMessage('Crea una canción o momento en el repertorio para añadirlo al setlist');
+      return;
+    }
+
+    const res = await fetch(`/api/setlists/${selectedSetlistId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        song_id: momentSong.id,
+        director_cues: 'Momento / Transición',
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setStatusMessage(err.error || 'No se pudo añadir el momento');
+      return;
+    }
+
+    setStatusMessage(`Momento añadido (${momentSong.title})`);
+    await Promise.all([
+      loadSetlistDetail(selectedSetlistId, true),
       loadGroupContent(selectedGroupId, selectedSetlistId, selectedSetlistId),
     ]);
   }
@@ -1988,7 +2070,7 @@ async function persistEventMeta(
 
     setEditingItemId(null);
     setStatusMessage('Ajustes de la canción actualizados');
-    await loadSetlistDetail(selectedSetlistId);
+    await loadSetlistDetail(selectedSetlistId, true);
   }
 
   function startEditingSong(song: SongRecord) {
@@ -3215,22 +3297,24 @@ async function persistEventMeta(
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={openStageMode}
-                style={{
-                  backgroundColor: palette.stageBtnBg,
-                  color: palette.stageBtnText,
-                  border: 'none',
-                  padding: '9px 16px',
-                  borderRadius: '9px',
-                  cursor: 'pointer',
-                  fontWeight: 800,
-                  fontSize: '13px',
-                }}
-              >
-                Iniciar evento
-              </button>
+              {activeNav !== 'eventos' && (
+                <button
+                  type="button"
+                  onClick={openStageMode}
+                  style={{
+                    backgroundColor: palette.stageBtnBg,
+                    color: palette.stageBtnText,
+                    border: 'none',
+                    padding: '9px 16px',
+                    borderRadius: '9px',
+                    cursor: 'pointer',
+                    fontWeight: 800,
+                    fontSize: '13px',
+                  }}
+                >
+                  Iniciar evento
+                </button>
+              )}
             </div>
           </header>
 
@@ -3774,6 +3858,7 @@ async function persistEventMeta(
               <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
                 {activeEvent ? (
                   <>
+                    {/* Hero banner unificado del evento */}
                     <section
                       style={{
                         backgroundColor: palette.heroBannerBg,
@@ -3961,198 +4046,366 @@ async function persistEventMeta(
 
                     {eventSubView === 'overview' ? (
                       <div className="cs-event-overview-grid">
-                        <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>
-                              Setlist <span style={{ color: palette.textSecondary, fontWeight: 600 }}>{items.length}</span>
-                            </h2>
-                            <button
-                              type="button"
-                              onClick={() => setEventSubView('setlist')}
-                              style={{
-                                backgroundColor: 'transparent',
-                                color: palette.primaryCtaBg,
-                                border: 'none',
-                                fontWeight: 700,
-                                fontSize: '13px',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Abrir visor ChordPro →
-                            </button>
-                          </div>
-
-                          {items.length === 0 ? (
-                            <p style={{ margin: 0, fontSize: '13px', color: palette.textSecondary }}>
-                              Este evento aún no tiene canciones en su setlist.
-                            </p>
-                          ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                              {items.map((item, idx) => (
-                                <div
-                                  key={item.item_id}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', minWidth: 0 }}>
+                          {/* Setlist + empty state con CTA claro */}
+                          <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>Setlist</h2>
+                                <span
+                                  className="mono"
                                   style={{
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    gap: '10px',
-                                    padding: '11px 14px',
-                                    borderRadius: '12px',
-                                    border: `1px solid ${palette.borderColor}`,
+                                    fontSize: '12px',
+                                    fontWeight: 800,
+                                    padding: '2px 9px',
+                                    borderRadius: '999px',
                                     backgroundColor: palette.subtleSurface,
-                                    flexWrap: 'wrap',
+                                    border: `1px solid ${palette.borderColor}`,
+                                    color: palette.textSecondary,
                                   }}
                                 >
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedIndex(idx);
-                                      setLiveKeyOverride(null);
-                                      setEventSubView('setlist');
-                                    }}
+                                  {items.length}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setEventSubView('setlist')}
+                                style={{
+                                  backgroundColor: 'transparent',
+                                  color: palette.primaryCtaBg,
+                                  border: 'none',
+                                  fontWeight: 700,
+                                  fontSize: '13px',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Abrir visor ChordPro →
+                              </button>
+                            </div>
+
+                            {items.length === 0 ? (
+                              <div
+                                style={{
+                                  borderRadius: '14px',
+                                  border: `1px dashed ${palette.borderColor}`,
+                                  backgroundColor: palette.subtleSurface,
+                                  padding: '24px 18px',
+                                  textAlign: 'center',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                }}
+                              >
+                                <div style={{ fontSize: '15px', fontWeight: 800 }}>
+                                  Todavía no hay nada en el setlist
+                                </div>
+                                <p style={{ margin: 0, maxWidth: '420px', fontSize: '13px', color: palette.textSecondary }}>
+                                  Arma el orden del evento: canciones de tu biblioteca y momentos como la bienvenida, el sermón o la ofrenda.
+                                </p>
+                                {canManageEvents && (
+                                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setShowAddSongQuickBar(true);
+                                        window.setTimeout(() => addSongSelectRef.current?.focus(), 0);
+                                      }}
+                                      style={{
+                                        backgroundColor: palette.primaryCtaBg,
+                                        color: '#ffffff',
+                                        border: 'none',
+                                        padding: '9px 14px',
+                                        borderRadius: '10px',
+                                        fontSize: '13px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      + Añadir canciones
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleAddMomentToSetlist()}
+                                      style={{
+                                        backgroundColor: palette.secondaryBtnBg,
+                                        color: palette.textPrimary,
+                                        border: `1px solid ${palette.secondaryBtnBorder}`,
+                                        padding: '9px 14px',
+                                        borderRadius: '10px',
+                                        fontSize: '13px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      + Añadir momento
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                {items.map((item, idx) => (
+                                  <div
+                                    key={item.item_id}
                                     style={{
-                                      background: 'transparent',
-                                      border: 'none',
-                                      padding: 0,
-                                      color: palette.textPrimary,
-                                      cursor: 'pointer',
-                                      textAlign: 'left',
-                                      flex: 1,
-                                      minWidth: '160px',
+                                      display: 'flex',
+                                      justifyContent: 'space-between',
+                                      alignItems: 'center',
+                                      gap: '10px',
+                                      padding: '11px 14px',
+                                      borderRadius: '12px',
+                                      border: `1px solid ${palette.borderColor}`,
+                                      backgroundColor: palette.subtleSurface,
+                                      flexWrap: 'wrap',
                                     }}
                                   >
-                                    <div style={{ fontWeight: 700, fontSize: '14px' }}>
-                                      {item.position}. {item.title}
-                                    </div>
-                                    <div style={{ fontSize: '12px', color: palette.textSecondary }}>
-                                      {item.artist ?? 'Artista no especificado'}
-                                    </div>
-                                  </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedIndex(idx);
+                                        setLiveKeyOverride(null);
+                                        setEventSubView('setlist');
+                                      }}
+                                      style={{
+                                        background: 'transparent',
+                                        border: 'none',
+                                        padding: 0,
+                                        color: palette.textPrimary,
+                                        cursor: 'pointer',
+                                        textAlign: 'left',
+                                        flex: 1,
+                                        minWidth: '160px',
+                                      }}
+                                    >
+                                      <div style={{ fontWeight: 700, fontSize: '14px' }}>
+                                        {item.position}. {item.title}
+                                      </div>
+                                      <div style={{ fontSize: '12px', color: palette.textSecondary }}>
+                                        {item.artist ?? 'Artista no especificado'}
+                                      </div>
+                                    </button>
 
-                                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                    <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
-                                      {item.effective_key}
-                                    </span>
-                                    {item.effective_bpm && (
-                                      <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.codeBg, color: palette.codeText, fontWeight: 700, fontSize: '12px' }}>
-                                        {item.effective_bpm} BPM
+                                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                      <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.keyBadgeBg, color: palette.keyBadgeText, fontWeight: 800, fontSize: '12px' }}>
+                                        {item.effective_key}
                                       </span>
-                                    )}
-                                    {canManageEvents && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          disabled={idx === 0}
-                                          onClick={() => handleReorderItem(idx, -1)}
-                                          title="Subir"
-                                          style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === 0 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
-                                        >
-                                          ↑
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={idx === items.length - 1}
-                                          onClick={() => handleReorderItem(idx, 1)}
-                                          title="Bajar"
-                                          style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === items.length - 1 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
-                                        >
-                                          ↓
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => handleRemoveItemFromEvent(item.item_id)}
-                                          title="Quitar del evento"
-                                          style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
-                                        >
-                                          Quitar
-                                        </button>
-                                      </>
-                                    )}
+                                      {item.effective_bpm && (
+                                        <span className="mono" style={{ padding: '4px 8px', borderRadius: '7px', backgroundColor: palette.codeBg, color: palette.codeText, fontWeight: 700, fontSize: '12px' }}>
+                                          {item.effective_bpm} BPM
+                                        </span>
+                                      )}
+                                      {canManageEvents && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={idx === 0}
+                                            onClick={() => handleReorderItem(idx, -1)}
+                                            title="Subir"
+                                            style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === 0 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                                          >
+                                            ↑
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={idx === items.length - 1}
+                                            onClick={() => handleReorderItem(idx, 1)}
+                                            title="Bajar"
+                                            style={{ padding: '4px 7px', borderRadius: '6px', border: `1px solid ${palette.secondaryBtnBorder}`, backgroundColor: palette.secondaryBtnBg, color: palette.textPrimary, cursor: idx === items.length - 1 ? 'not-allowed' : 'pointer', fontSize: '12px' }}
+                                          >
+                                            ↓
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveItemFromEvent(item.item_id)}
+                                            title="Quitar del evento"
+                                            style={{ padding: '4px 8px', borderRadius: '6px', border: `1px solid ${palette.dangerBorder}`, backgroundColor: palette.dangerBg, color: palette.dangerText, cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}
+                                          >
+                                            Quitar
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {canManageEvents && selectedSetlistId && (
-                            <form
-                              onSubmit={handleAddSongToSetlist}
-                              style={{
-                                marginTop: '6px',
-                                paddingTop: '14px',
-                                borderTop: `1px solid ${palette.borderColor}`,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '8px',
-                              }}
-                            >
-                              <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
-                                Añadir canción al setlist del evento
-                              </div>
-                              <select
-                                value={songToAddId}
-                                onChange={(e) => setSongToAddId(e.target.value)}
-                                style={palette.inputStyle}
-                                disabled={songs.length === 0}
-                              >
-                                {songs.map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.title} (Orig: {s.original_key})
-                                  </option>
                                 ))}
-                              </select>
-                              <div className="cs-inline-form-4">
-                                <input placeholder="Tono" value={targetKeyInput} onChange={(e) => setTargetKeyInput(e.target.value)} style={palette.inputStyle} />
-                                <input type="number" placeholder="BPM" value={bpmOverrideInput} onChange={(e) => setBpmOverrideInput(e.target.value)} style={palette.inputStyle} />
-                                <input placeholder="Cue director" value={cuesInput} onChange={(e) => setCuesInput(e.target.value)} style={palette.inputStyle} />
-                                <button
-                                  type="submit"
-                                  disabled={songs.length === 0}
-                                  style={{
-                                    backgroundColor: '#4f46e5',
-                                    color: '#ffffff',
-                                    border: 'none',
-                                    padding: '0 14px',
-                                    borderRadius: '10px',
-                                    fontWeight: 700,
-                                    cursor: songs.length === 0 ? 'not-allowed' : 'pointer',
-                                  }}
-                                >
-                                  Añadir
-                                </button>
                               </div>
-                            </form>
-                          )}
-                        </section>
+                            )}
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                          {activeEventMeta.slots && activeEventMeta.slots.length > 0 && (
-                            <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Participantes</h3>
-                              {activeEventMeta.slots.map((slot) => {
-                                const member = members.find((m) => m.user_id === slot.userId);
+                            {canManageEvents && selectedSetlistId && (items.length > 0 || showAddSongQuickBar) && (
+                              <form
+                                onSubmit={handleAddSongToSetlist}
+                                style={{
+                                  marginTop: '2px',
+                                  paddingTop: '14px',
+                                  borderTop: `1px solid ${palette.borderColor}`,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '8px',
+                                }}
+                              >
+                                <div style={{ fontSize: '12px', fontWeight: 700, color: palette.textMuted }}>
+                                  Añadir canción al setlist del evento
+                                </div>
+                                <select
+                                  ref={addSongSelectRef}
+                                  value={songToAddId}
+                                  onChange={(e) => setSongToAddId(e.target.value)}
+                                  style={palette.inputStyle}
+                                  disabled={songs.length === 0}
+                                >
+                                  {songs.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.title} (Orig: {s.original_key})
+                                    </option>
+                                  ))}
+                                </select>
+                                <div className="cs-inline-form-4">
+                                  <input placeholder="Tono" value={targetKeyInput} onChange={(e) => setTargetKeyInput(e.target.value)} style={palette.inputStyle} />
+                                  <input type="number" placeholder="BPM" value={bpmOverrideInput} onChange={(e) => setBpmOverrideInput(e.target.value)} style={palette.inputStyle} />
+                                  <input placeholder="Cue director" value={cuesInput} onChange={(e) => setCuesInput(e.target.value)} style={palette.inputStyle} />
+                                  <button
+                                    type="submit"
+                                    disabled={songs.length === 0}
+                                    style={{
+                                      backgroundColor: '#4f46e5',
+                                      color: '#ffffff',
+                                      border: 'none',
+                                      padding: '0 14px',
+                                      borderRadius: '10px',
+                                      fontWeight: 700,
+                                      cursor: songs.length === 0 ? 'not-allowed' : 'pointer',
+                                    }}
+                                  >
+                                    Añadir
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </section>
+
+                          {/* Participantes por rol */}
+                          <section style={{ ...palette.cardStyle, padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                              <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>Participantes</h2>
+                              <button
+                                type="button"
+                                onClick={() => setActiveNav('grupos')}
+                                style={{
+                                  backgroundColor: 'transparent',
+                                  border: 'none',
+                                  color: palette.textSecondary,
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Ver equipo ›
+                              </button>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                              {participantSlots.map((slot) => {
+                                const assigned = slot.userId
+                                  ? members.find((m) => m.user_id === slot.userId) ?? null
+                                  : null;
+                                const isAssigning = assigningSlotId === slot.id;
+
                                 return (
                                   <div
                                     key={slot.id}
                                     style={{
-                                      display: 'flex',
-                                      justifyContent: 'space-between',
-                                      fontSize: '13px',
-                                      padding: '6px 10px',
-                                      borderRadius: '8px',
+                                      borderRadius: '12px',
+                                      border: `1px solid ${palette.borderColor}`,
                                       backgroundColor: palette.subtleSurface,
+                                      padding: '14px',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '8px',
                                     }}
                                   >
-                                    <strong>{slot.section}</strong>
-                                    <span style={{ color: palette.textSecondary }}>
-                                      {member ? member.name : 'Sin asignar'}
-                                    </span>
+                                    <div>
+                                      <div style={{ fontSize: '14px', fontWeight: 800 }}>{slot.section}</div>
+                                      <div style={{ fontSize: '12px', color: palette.textSecondary }}>
+                                        {assigned ? assigned.name : 'Nadie aún'}
+                                      </div>
+                                    </div>
+
+                                    {isAssigning && canManageEvents ? (
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                        <select
+                                          value={slot.userId ?? ''}
+                                          onChange={(e) => handleAssignParticipantSlot(slot.id, e.target.value || null)}
+                                          style={{ ...palette.inputStyle, padding: '7px 9px', fontSize: '12px' }}
+                                        >
+                                          <option value="">Sin asignar</option>
+                                          {members.map((m) => (
+                                            <option key={m.user_id} value={m.user_id}>
+                                              {m.name}
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <button
+                                          type="button"
+                                          onClick={() => setAssigningSlotId(null)}
+                                          style={{
+                                            alignSelf: 'flex-start',
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: palette.textSecondary,
+                                            fontSize: '11px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            padding: 0,
+                                          }}
+                                        >
+                                          Cancelar
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      canManageEvents && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setAssigningSlotId(slot.id)}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '8px',
+                                            background: 'transparent',
+                                            border: 'none',
+                                            padding: 0,
+                                            color: palette.primaryCtaBg,
+                                            fontSize: '13px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            textAlign: 'left',
+                                          }}
+                                        >
+                                          <span
+                                            style={{
+                                              width: '22px',
+                                              height: '22px',
+                                              borderRadius: '999px',
+                                              border: `1.5px dashed ${palette.borderColor}`,
+                                              display: 'grid',
+                                              placeItems: 'center',
+                                              fontSize: '11px',
+                                              color: palette.textSecondary,
+                                            }}
+                                          >
+                                            +
+                                          </span>
+                                          <span>{assigned ? 'Cambiar asignación' : 'Asignar a alguien'}</span>
+                                        </button>
+                                      )
+                                    )}
                                   </div>
                                 );
                               })}
-                            </section>
-                          )}
+                            </div>
+                          </section>
+                        </div>
 
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                           <section style={{ ...palette.cardStyle, padding: '18px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>Recordatorios</h3>
                             {activeEventMeta.reminders.length === 0 ? (
