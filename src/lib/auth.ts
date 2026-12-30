@@ -13,7 +13,12 @@ export interface SessionUser {
 const COOKIE_NAME = 'cuestage_session';
 
 function getSecret(): string {
-  return process.env.AUTH_SECRET || 'cuestage-dev-secret-change-in-production';
+  const secret = process.env.AUTH_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET is required in production');
+  }
+  return 'cuestage-dev-secret-change-in-production';
 }
 
 export function hashPassword(password: string): string {

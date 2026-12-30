@@ -112,21 +112,30 @@ export async function POST(
       return NextResponse.json({ error: 'Ya pertenece al grupo' }, { status: 409 });
     }
 
-    await sql`
+    const inserted = await sql`
       INSERT INTO group_members (group_id, user_id, role)
       VALUES (${groupId}, ${targetUser.id}, ${parsed.data.role})
+      ON CONFLICT (group_id, user_id) DO NOTHING
+      RETURNING user_id
     `;
+    if (inserted.length === 0) {
+      return NextResponse.json({ error: 'Ya pertenece al grupo' }, { status: 409 });
+    }
 
-    await sql`
-      UPDATE group_invitations
-      SET status = 'accepted'
-      WHERE group_id = ${groupId}
-        AND status = 'pending'
-        AND LOWER(identifier) IN (
-          ${String(targetUser.email).toLowerCase()},
-          ${targetUser.username ? String(targetUser.username).toLowerCase() : ''}
-        )
-    `;
+    const identifiers = [
+      targetUser.email ? String(targetUser.email).toLowerCase() : '',
+      targetUser.username ? String(targetUser.username).toLowerCase() : '',
+    ].filter(Boolean);
+
+    if (identifiers.length > 0) {
+      await sql`
+        UPDATE group_invitations
+        SET status = 'accepted'
+        WHERE group_id = ${groupId}
+          AND status = 'pending'
+          AND LOWER(identifier) = ANY(${identifiers})
+      `;
+    }
 
     return NextResponse.json(
       {

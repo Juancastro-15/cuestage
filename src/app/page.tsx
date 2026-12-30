@@ -737,27 +737,49 @@ export default function CueStageHomePage() {
     ? { ...DEFAULT_EVENT_META, ...(eventMetaMap[activeEvent.id] ?? {}) }
     : DEFAULT_EVENT_META;
 
-  async function persistEventMeta(setlistId: string, meta: EventMeta) {
-    if (!setlistId) return;
-    try {
-      await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          time: meta.time,
-          location: meta.location,
-          status: meta.status,
-          reminders: meta.reminders,
-          rehearsals: meta.rehearsals,
-          slots: meta.slots ?? [],
-          coverUrl: meta.coverUrl ?? null,
-          isDraft: Boolean(meta.isDraft),
-        }),
-      });
-    } catch {
-      // Mantener caché local si falla la red
-    }
+  type PersistEventMetaResult =
+  | { ok: true; status: number }
+  | { ok: false; status?: number; error: string; networkError?: boolean };
+
+async function persistEventMeta(
+  setlistId: string,
+  meta: EventMeta
+): Promise<PersistEventMetaResult> {
+  if (!setlistId) {
+    return { ok: false, error: 'Falta el identificador del evento' };
   }
+
+  try {
+    const res = await fetch(`/api/setlists/${encodeURIComponent(setlistId)}/meta`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        time: meta.time,
+        location: meta.location,
+        status: meta.status,
+        reminders: meta.reminders,
+        rehearsals: meta.rehearsals,
+        slots: meta.slots ?? [],
+        coverUrl: meta.coverUrl ?? null,
+        isDraft: Boolean(meta.isDraft),
+      }),
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      const error =
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error
+          : `Error HTTP ${res.status}`;
+      console.warn('No se pudo persistir metadata del evento:', res.status, error);
+      return { ok: false, status: res.status, error };
+    }
+
+    return { ok: true, status: res.status };
+  } catch {
+    return { ok: false, error: 'Sin conexión; se mantiene caché local', networkError: true };
+  }
+}
 
   async function fetchEventMeta(setlistId: string): Promise<EventMeta | null> {
     if (!setlistId) return null;
@@ -1331,21 +1353,32 @@ export default function CueStageHomePage() {
   }
 
   syncRef.current = async () => {
-    if (!selectedGroupId) return;
+    const groupId = selectedGroupId;
+    if (!groupId) return;
+
     const activeId = selectedSetlistIdRef.current || selectedSetlistId;
+    const requestedAt = Date.now();
+
     await Promise.all([
       loadGroupContent(
-        selectedGroupId,
+        groupId,
         activeId || undefined,
         activeId || undefined
       ),
-      loadGroupMembers(selectedGroupId),
-      loadAvailabilityBlocks(selectedGroupId),
+      loadGroupMembers(groupId),
+      loadAvailabilityBlocks(groupId),
       activeId
         ? fetchEventMeta(activeId).then((remoteMeta) => {
-            if (remoteMeta) {
-              setEventMetaMap((prev) => ({ ...prev, [activeId]: remoteMeta }));
-            }
+            if (!remoteMeta) return;
+            const currentId = selectedSetlistIdRef.current || selectedSetlistId;
+            if (currentId !== activeId) return;
+            setEventMetaMap((prev) => {
+              const existing = prev[activeId];
+              if (existing && (existing as { _updatedAt?: number })._updatedAt && (existing as { _updatedAt?: number })._updatedAt! > requestedAt) {
+                return prev;
+              }
+              return { ...prev, [activeId]: remoteMeta };
+            });
           })
         : Promise.resolve(),
     ]);
