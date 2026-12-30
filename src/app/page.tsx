@@ -750,6 +750,7 @@ export default function CueStageHomePage() {
     if (current.length > 0) return current;
     return DEFAULT_PARTICIPANT_ROLES.map((section, idx) => ({
       id: `slot-${section.toLowerCase()}-${idx}`,
+      label: section,
       section,
       userId: null,
     }));
